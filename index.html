@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F4EF">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="紙上收件匣">
+  <title>紙上收件匣 — 離線子彈筆記與每日任務板</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23F7F4EF' stroke='%23354F44' stroke-width='3'/%3E%3Ccircle cx='20' cy='22' r='3.5' fill='%23354F44'/%3E%3Cline x1='30' y1='22' x2='48' y2='22' stroke='%232B2E2C' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='34' r='3.5' fill='%23354F44'/%3E%3Cline x1='30' y1='34' x2='44' y2='34' stroke='%232B2E2C' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M17 44 L23 50 M23 44 L17 50' stroke='%23354F44' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='30' y1='47' x2='46' y2='47' stroke='%238A8E87' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div class="notebook">
+    <header class="notebook-header">
+      <div>
+        <h1 class="brand-title">紙上收件匣</h1>
+        <p class="brand-subtitle">每日花三分鐘整理，接著關掉螢幕，回歸實體紙筆。</p>
+      </div>
+      <div class="header-meta">
+        <time id="today-date" class="today-date"></time>
+        <div class="symbol-legend" aria-label="子彈筆記符號說明">
+          <span><span class="symbol-glyph">•</span>待辦</span>
+          <span><span class="symbol-glyph">×</span>完成</span>
+          <span><span class="symbol-glyph">&gt;</span>移轉</span>
+          <span><span class="symbol-glyph">○</span>事件</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="notebook-spread">
+      <!-- Left Page: Inbox & Planning -->
+      <div class="spread-column">
+        <!-- 1. Future Log -->
+        <section class="sheet" aria-labelledby="future-heading">
+          <div class="sheet-header">
+            <div class="sheet-title-group">
+              <h2 id="future-heading" class="sheet-title">未來誌</h2>
+              <span class="sheet-en">Future Log</span>
+            </div>
+            <span id="future-count" class="sheet-meta">0 筆</span>
+          </div>
+          <p class="sheet-desc">記錄幾週後的死線、重要約會或長線專案節點，依日期自動排序。</p>
+
+          <form id="future-form" class="entry-form" autocomplete="off">
+            <div class="form-row">
+              <div class="date-mode-toggle" role="group" aria-label="日期格式切換">
+                <button type="button" class="date-mode-btn is-active" data-date-mode="date">日期</button>
+                <button type="button" class="date-mode-btn" data-date-mode="month">月份</button>
+              </div>
+              <input
+                id="future-date-input"
+                class="field-input field-input--date"
+                type="date"
+                aria-label="日期或月份"
+                required
+              >
+              <input
+                id="future-title-input"
+                class="field-input field-input--title"
+                type="text"
+                placeholder="事件或死線標題"
+                maxlength="120"
+                required
+              >
+            </div>
+            <div class="form-row form-row--inline">
+              <input
+                id="future-note-input"
+                class="field-input"
+                type="text"
+                placeholder="簡短備註（選填）"
+                maxlength="200"
+              >
+              <button type="submit" class="btn btn--primary">記錄</button>
+            </div>
+          </form>
+
+          <ul id="future-list" class="entry-list" aria-live="polite"></ul>
+        </section>
+
+        <!-- 2. Weekly Pool -->
+        <section class="sheet" aria-labelledby="pool-heading">
+          <div class="sheet-header">
+            <div class="sheet-title-group">
+              <h2 id="pool-heading" class="sheet-title">本週待辦池</h2>
+              <span class="sheet-en">Weekly Pool</span>
+            </div>
+            <span id="pool-count" class="sheet-meta">今日已選 0 / 5</span>
+          </div>
+          <p class="sheet-desc">先將本週雜事集中於此，點擊符號可切換狀態（• → × → &gt;），每天挑選 3～5 件進入今日。</p>
+
+          <form id="pool-form" class="entry-form" autocomplete="off">
+            <div class="form-row form-row--inline">
+              <input
+                id="pool-title-input"
+                class="field-input"
+                type="text"
+                placeholder="輸入這週需要處理的事，按 Enter 加入…"
+                maxlength="140"
+                required
+              >
+              <button type="submit" class="btn btn--primary">加入</button>
+            </div>
+          </form>
+
+          <p id="pool-hint" class="inline-hint" aria-live="polite"></p>
+          <ul id="pool-list" class="entry-list" aria-live="polite"></ul>
+          <div id="pool-footer" class="section-footer-actions" hidden></div>
+        </section>
+      </div>
+
+      <!-- Right Page: Daily Paper-Sync & Lightweight RPG -->
+      <div class="spread-column">
+        <!-- 3. Daily Paper-Sync -->
+        <section class="sheet sheet--paper-sync" aria-labelledby="sync-heading">
+          <div class="sheet-header">
+            <div class="sheet-title-group">
+              <h2 id="sync-heading" class="sheet-title">「抄到紙上」確認區</h2>
+              <span class="sheet-en">Daily Paper-Sync</span>
+            </div>
+            <span id="sync-count" class="sheet-meta">0 件</span>
+          </div>
+          <p class="sheet-desc">照著這份精簡清單抄到拍紙本上，完成後即可安心離開螢幕。</p>
+
+          <div class="paper-card">
+            <div class="paper-card-header">
+              <span>TODAY'S FOCUS</span>
+              <span id="paper-card-date"></span>
+            </div>
+            <ul id="paper-sync-list" class="paper-list" aria-live="polite"></ul>
+          </div>
+
+          <div id="sync-controls" class="sync-actions"></div>
+        </section>
+
+        <!-- 4. Lightweight RPG Daily Quests & EXP -->
+        <section class="sheet" aria-labelledby="rpg-heading">
+          <div class="sheet-header">
+            <div class="sheet-title-group">
+              <h2 id="rpg-heading" class="sheet-title">每日任務與經驗值</h2>
+              <span class="sheet-en">EXP &amp; Reward</span>
+            </div>
+            <span id="rpg-cycles-badge" class="sheet-meta">累計達成 0 次</span>
+          </div>
+          <p class="sheet-desc">每完成一件今日核心任務便點擊打勾，推動底部 EXP 條前進一格。</p>
+
+          <ul id="rpg-quest-list" class="rpg-quest-list" aria-live="polite"></ul>
+
+          <div class="exp-panel">
+            <div class="exp-header">
+              <span class="exp-label">EXP 經驗值條</span>
+              <span id="exp-counter" class="exp-count">0 / 5</span>
+            </div>
+            <div id="exp-bar" class="exp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" aria-label="經驗值進度"></div>
+
+            <div class="reward-box">
+              <div class="reward-label-row">
+                <label for="reward-input" class="reward-label">集滿 5 格的小獎勵</label>
+                <span id="reward-history-text" class="reward-history">歷史集滿：0 次</span>
+              </div>
+              <input
+                id="reward-input"
+                class="field-input reward-input"
+                type="text"
+                placeholder="例如：安心玩 1 小時遊戲、或開心地換一管新墨水"
+                maxlength="120"
+              >
+              <div id="reward-ready-area" class="reward-ready" hidden>
+                <p class="reward-ready-text">已達成獎勵條件</p>
+                <button type="button" id="claim-reward-btn" class="btn btn--primary">領取獎勵並重置 EXP 條</button>
+              </div>
+              <p id="reward-feedback" class="reward-feedback" hidden aria-live="polite"></p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="notebook-footer">
+      <div>
+        <span>零聯網・資料完全儲存於本機 localStorage</span>
+        <span id="backup-status" class="backup-status" aria-live="polite"></span>
+      </div>
+      <div class="backup-controls">
+        <button type="button" id="export-json-btn" class="backup-link">匯出 JSON 備份</button>
+        <button type="button" id="import-json-btn" class="backup-link">匯入 JSON</button>
+        <input type="file" id="import-json-input" accept="application/json,.json" hidden>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modular JS (works both on file:// and GitHub Pages without external dependencies) -->
+  <script src="./js/storage.js"></script>
+  <script src="./js/store.js"></script>
+  <script src="./js/render.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
