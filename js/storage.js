@@ -2,10 +2,12 @@
   'use strict';
 
   var STORAGE_KEY = 'paper_bujo_inbox_v1';
-  var SCHEMA_VERSION = 2;
-  var MAX_EXP = 5;
+  var SCHEMA_VERSION = 3;
+  var DEFAULT_TASK_POINTS = 10;
+  var MAX_LOGS = 60;
+  var MAX_HISTORY = 25;
   var VALID_STATUSES = ['todo', 'done', 'migrated'];
-  var VALID_TRANSFER_STATUSES = ['pending', 'transferred'];
+  var VALID_CATEGORIES = ['shop', 'relax'];
   var DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
   var FULL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -45,36 +47,6 @@
     return y + '-' + m + '-' + day;
   }
 
-  function createDefaultCheckInBuffer() {
-    return {
-      rangeDays: 3,
-      hideTransferred: false,
-      entries: []
-    };
-  }
-
-  function createDefaultState() {
-    return {
-      version: SCHEMA_VERSION,
-      futureLog: [],
-      weeklyPool: [],
-      paperSync: {
-        date: '',
-        synced: false,
-        syncedAt: '',
-        transferStatus: 'pending',
-        transferredAt: ''
-      },
-      checkInBuffer: createDefaultCheckInBuffer(),
-      rpg: {
-        exp: 0,
-        maxExp: MAX_EXP,
-        rewardText: '安心玩 1 小時遊戲',
-        completedCycles: 0
-      }
-    };
-  }
-
   function generateId(prefix) {
     return (
       prefix +
@@ -83,6 +55,31 @@
       '_' +
       Math.random().toString(36).slice(2, 7)
     );
+  }
+
+  function createDefaultCheckInBuffer() {
+    return {
+      rangeDays: 3,
+      lastTransferredAt: '',
+      entries: [],
+      history: []
+    };
+  }
+
+  function createDefaultState() {
+    return {
+      version: SCHEMA_VERSION,
+      stats: {
+        exp: 0,
+        points: 0,
+        pointRate: 1
+      },
+      futureLog: [],
+      weeklyPool: [],
+      checkInBuffer: createDefaultCheckInBuffer(),
+      rewardItems: [],
+      pointLogs: []
+    };
   }
 
   function sanitizeFutureItem(item) {
@@ -106,19 +103,34 @@
     if (!title) return null;
 
     var status = VALID_STATUSES.indexOf(item.status) !== -1 ? item.status : 'todo';
-    var creditedCycle =
-      typeof item.creditedCycle === 'number' &&
-      Number.isInteger(item.creditedCycle) &&
-      item.creditedCycle >= 0
-        ? item.creditedCycle
-        : null;
+    var deadline = normalizeDateInput(item.deadline);
+    if (!FULL_DATE_PATTERN.test(deadline)) {
+      deadline = '';
+    }
+
+    var rawPts = Number(item.pointsValue);
+    var pointsValue =
+      Number.isFinite(rawPts) && rawPts >= 0
+        ? Math.min(9999, Math.round(rawPts))
+        : DEFAULT_TASK_POINTS;
+
+    var completedDate = normalizeDateInput(item.completedDate);
+    if (!FULL_DATE_PATTERN.test(completedDate)) {
+      completedDate = '';
+    }
+
+    var rawDelta = Number(item.scoredDelta);
+    var scoredDelta = Number.isFinite(rawDelta) ? Math.round(rawDelta) : 0;
 
     return {
       id: typeof item.id === 'string' && item.id ? item.id : generateId('wp'),
       title: title.slice(0, 140),
       status: status,
-      isToday: Boolean(item.isToday),
-      creditedCycle: creditedCycle,
+      deadline: deadline,
+      pointsValue: pointsValue,
+      completedDate: completedDate,
+      scoredDelta: scoredDelta,
+      isOverdue: Boolean(item.isOverdue),
       createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now()
     };
   }
@@ -150,11 +162,7 @@
       : [];
     var note = typeof entry.note === 'string' ? entry.note.slice(0, 200) : '';
     var transferStatus =
-      VALID_TRANSFER_STATUSES.indexOf(entry.transferStatus) !== -1
-        ? entry.transferStatus
-        : 'pending';
-    var transferredAt =
-      typeof entry.transferredAt === 'string' ? entry.transferredAt : '';
+      entry.transferStatus === 'transferred' ? 'transferred' : 'pending';
 
     return {
       id: typeof entry.id === 'string' && entry.id ? entry.id : generateId('cb'),
@@ -162,73 +170,215 @@
       items: items,
       note: note,
       transferStatus: transferStatus,
-      transferredAt: transferredAt
+      transferredAt:
+        typeof entry.transferredAt === 'string' ? entry.transferredAt : ''
     };
   }
 
-  function sanitizeCheckInBuffer(rawBuffer) {
-    var fallback = createDefaultCheckInBuffer();
-    if (!rawBuffer || typeof rawBuffer !== 'object') {
-      return fallback;
-    }
-
-    var rangeDays = Number(rawBuffer.rangeDays) === 7 ? 7 : 3;
-    var hideTransferred = Boolean(rawBuffer.hideTransferred);
-    var entriesMap = {};
-
-    if (Array.isArray(rawBuffer.entries)) {
-      rawBuffer.entries
-        .map(sanitizeBufferEntry)
-        .filter(Boolean)
-        .forEach(function (entry) {
-          entriesMap[entry.date] = entry;
-        });
-    }
-
-    var entries = Object.keys(entriesMap)
-      .sort()
-      .reverse()
-      .map(function (dateKey) {
-        return entriesMap[dateKey];
-      });
-
+  function sanitizeHistoryRecord(record) {
+    if (!record || typeof record !== 'object') return null;
+    var text = typeof record.text === 'string' ? record.text.trim() : '';
+    if (!text) return null;
     return {
-      rangeDays: rangeDays,
-      hideTransferred: hideTransferred,
-      entries: entries
+      id:
+        typeof record.id === 'string' && record.id
+          ? record.id
+          : generateId('th'),
+      transferredAt:
+        typeof record.transferredAt === 'string' ? record.transferredAt : '',
+      dayCount:
+        Number.isFinite(Number(record.dayCount)) && Number(record.dayCount) > 0
+          ? Math.floor(Number(record.dayCount))
+          : 1,
+      itemCount:
+        Number.isFinite(Number(record.itemCount)) && Number(record.itemCount) >= 0
+          ? Math.floor(Number(record.itemCount))
+          : 0,
+      text: text.slice(0, 5000)
     };
   }
 
-  function sanitizePaperSync(rawSync) {
-    var fallback = createDefaultState().paperSync;
-    if (!rawSync || typeof rawSync !== 'object') {
-      return fallback;
-    }
+  function sanitizeRewardItem(item) {
+    if (!item || typeof item !== 'object') return null;
+    var title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) return null;
 
-    var date = typeof rawSync.date === 'string' ? rawSync.date : '';
-    var syncedAt = typeof rawSync.syncedAt === 'string' ? rawSync.syncedAt : '';
-
-    // Backward compatible with v1 (which only stored `synced: boolean`)
-    var transferStatus;
-    if (VALID_TRANSFER_STATUSES.indexOf(rawSync.transferStatus) !== -1) {
-      transferStatus = rawSync.transferStatus;
-    } else {
-      transferStatus = rawSync.synced ? 'transferred' : 'pending';
-    }
-
-    var transferredAt =
-      typeof rawSync.transferredAt === 'string' ? rawSync.transferredAt : '';
-    if (!transferredAt && transferStatus === 'transferred') {
-      transferredAt = date && syncedAt ? date + ' ' + syncedAt : date || syncedAt;
-    }
+    var category =
+      VALID_CATEGORIES.indexOf(item.category) !== -1 ? item.category : 'shop';
+    var rawAmount = Number(item.amount);
+    var amount =
+      Number.isFinite(rawAmount) && rawAmount >= 0
+        ? Math.round(rawAmount * 100) / 100
+        : 0;
+    var redeemed = Boolean(item.redeemed);
+    var rawRedeemedPts = Number(item.redeemedPoints);
+    var redeemedPoints =
+      redeemed && Number.isFinite(rawRedeemedPts) && rawRedeemedPts >= 0
+        ? Math.round(rawRedeemedPts)
+        : 0;
 
     return {
-      date: date,
-      synced: transferStatus === 'transferred',
-      syncedAt: syncedAt,
-      transferStatus: transferStatus,
-      transferredAt: transferredAt
+      id: typeof item.id === 'string' && item.id ? item.id : generateId('rw'),
+      category: category,
+      title: title.slice(0, 120),
+      amount: amount,
+      redeemed: redeemed,
+      redeemedPoints: redeemedPoints,
+      redeemedAt: typeof item.redeemedAt === 'string' ? item.redeemedAt : '',
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now()
     };
+  }
+
+  function sanitizePointLog(log) {
+    if (!log || typeof log !== 'object') return null;
+    var label = typeof log.label === 'string' ? log.label.trim() : '';
+    var delta = Number(log.delta);
+    if (!label || !Number.isFinite(delta) || delta === 0) return null;
+
+    return {
+      id: typeof log.id === 'string' && log.id ? log.id : generateId('pl'),
+      date:
+        typeof log.date === 'string' && log.date
+          ? log.date.slice(0, 16)
+          : getLocalDateISO(),
+      label: label.slice(0, 160),
+      delta: Math.round(delta)
+    };
+  }
+
+  function formatLegacyTransferredEntryText(entry) {
+    var glyphMap = { todo: '•', done: '×', migrated: '>' };
+    var lines = [entry.date.replace(/-/g, '.')];
+    entry.items.forEach(function (item) {
+      lines.push((glyphMap[item.status] || '•') + ' ' + item.title);
+    });
+    if ((entry.note || '').trim()) {
+      lines.push('備註：' + entry.note.trim());
+    }
+    return lines.join('\n');
+  }
+
+  function sanitizeCheckInBuffer(rawBuffer, legacyPaperSync) {
+    var result = createDefaultCheckInBuffer();
+
+    if (rawBuffer && typeof rawBuffer === 'object') {
+      result.rangeDays = Number(rawBuffer.rangeDays) === 7 ? 7 : 3;
+      result.lastTransferredAt =
+        typeof rawBuffer.lastTransferredAt === 'string'
+          ? rawBuffer.lastTransferredAt
+          : '';
+
+      if (Array.isArray(rawBuffer.history)) {
+        result.history = rawBuffer.history
+          .map(sanitizeHistoryRecord)
+          .filter(Boolean)
+          .slice(0, MAX_HISTORY);
+      }
+
+      if (Array.isArray(rawBuffer.entries)) {
+        var pendingMap = {};
+        var legacyTransferred = [];
+
+        rawBuffer.entries
+          .map(sanitizeBufferEntry)
+          .filter(Boolean)
+          .forEach(function (entry) {
+            var hasContent =
+              entry.items.length > 0 || Boolean((entry.note || '').trim());
+            if (!hasContent) return;
+
+            if (entry.transferStatus === 'transferred') {
+              legacyTransferred.push(entry);
+            } else {
+              pendingMap[entry.date] = entry;
+            }
+          });
+
+        result.entries = Object.keys(pendingMap)
+          .sort()
+          .reverse()
+          .map(function (key) {
+            return pendingMap[key];
+          });
+
+        // Migrate any v2 already-transferred buffer rows cleanly into pure-text history
+        if (legacyTransferred.length > 0) {
+          legacyTransferred.sort(function (a, b) {
+            return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+          });
+          var totalItems = legacyTransferred.reduce(function (sum, e) {
+            return sum + e.items.length;
+          }, 0);
+          var latestTs =
+            legacyTransferred[legacyTransferred.length - 1].transferredAt ||
+            result.lastTransferredAt ||
+            getLocalDateISO();
+          if (!result.lastTransferredAt) {
+            result.lastTransferredAt = latestTs;
+          }
+          result.history.unshift({
+            id: generateId('th'),
+            transferredAt: latestTs,
+            dayCount: legacyTransferred.length,
+            itemCount: totalItems,
+            text: legacyTransferred
+              .map(formatLegacyTransferredEntryText)
+              .join('\n\n')
+          });
+          result.history = result.history.slice(0, MAX_HISTORY);
+        }
+      }
+    }
+
+    if (
+      !result.lastTransferredAt &&
+      legacyPaperSync &&
+      typeof legacyPaperSync === 'object'
+    ) {
+      if (legacyPaperSync.transferredAt) {
+        result.lastTransferredAt = String(legacyPaperSync.transferredAt);
+      } else if (legacyPaperSync.synced && legacyPaperSync.date) {
+        result.lastTransferredAt =
+          legacyPaperSync.date +
+          (legacyPaperSync.syncedAt ? ' ' + legacyPaperSync.syncedAt : '');
+      }
+    }
+
+    return result;
+  }
+
+  function sanitizeStats(source) {
+    if (source.stats && typeof source.stats === 'object') {
+      var rawExp = Number(source.stats.exp);
+      var rawPoints = Number(source.stats.points);
+      var rawRate = Number(source.stats.pointRate);
+      return {
+        exp: Number.isFinite(rawExp) ? Math.round(rawExp) : 0,
+        points: Number.isFinite(rawPoints) ? Math.round(rawPoints) : 0,
+        pointRate:
+          Number.isFinite(rawRate) && rawRate > 0
+            ? Math.round(rawRate * 100) / 100
+            : 1
+      };
+    }
+
+    // Backward-compatible migration from v1/v2 `rpg`
+    if (source.rpg && typeof source.rpg === 'object') {
+      var oldExp = Number(source.rpg.exp);
+      var oldCycles = Number(source.rpg.completedCycles);
+      var migratedExp =
+        (Number.isFinite(oldCycles) && oldCycles > 0
+          ? Math.floor(oldCycles) * 50
+          : 0) +
+        (Number.isFinite(oldExp) && oldExp > 0 ? Math.floor(oldExp) * 10 : 0);
+      return {
+        exp: migratedExp,
+        points: migratedExp,
+        pointRate: 1
+      };
+    }
+
+    return { exp: 0, points: 0, pointRate: 1 };
   }
 
   function sanitizeState(raw) {
@@ -239,6 +389,8 @@
 
     var source = raw.data && typeof raw.data === 'object' ? raw.data : raw;
 
+    base.stats = sanitizeStats(source);
+
     if (Array.isArray(source.futureLog)) {
       base.futureLog = source.futureLog
         .map(sanitizeFutureItem)
@@ -246,43 +398,46 @@
     }
 
     if (Array.isArray(source.weeklyPool)) {
-      var todayCount = 0;
       base.weeklyPool = source.weeklyPool
         .map(sanitizePoolItem)
-        .filter(Boolean)
-        .map(function (task) {
-          if (task.isToday) {
-            if (todayCount < 5) {
-              todayCount += 1;
-            } else {
-              task.isToday = false;
-            }
-          }
-          return task;
-        });
+        .filter(Boolean);
     }
 
-    base.paperSync = sanitizePaperSync(source.paperSync);
-    base.checkInBuffer = sanitizeCheckInBuffer(source.checkInBuffer);
+    base.checkInBuffer = sanitizeCheckInBuffer(
+      source.checkInBuffer,
+      source.paperSync
+    );
 
-    if (source.rpg && typeof source.rpg === 'object') {
-      var rawExp = Number(source.rpg.exp);
-      var clampedExp = Number.isFinite(rawExp)
-        ? Math.max(0, Math.min(MAX_EXP, Math.floor(rawExp)))
-        : 0;
-      var rawCycles = Number(source.rpg.completedCycles);
-      var safeCycles =
-        Number.isFinite(rawCycles) && rawCycles >= 0 ? Math.floor(rawCycles) : 0;
+    if (Array.isArray(source.rewardItems)) {
+      base.rewardItems = source.rewardItems
+        .map(sanitizeRewardItem)
+        .filter(Boolean);
+    } else if (
+      source.rpg &&
+      typeof source.rpg === 'object' &&
+      typeof source.rpg.rewardText === 'string' &&
+      source.rpg.rewardText.trim()
+    ) {
+      // Carry over legacy v1/v2 custom reward text into the new redemption list
+      base.rewardItems = [
+        {
+          id: generateId('rw'),
+          category: 'relax',
+          title: source.rpg.rewardText.trim().slice(0, 120),
+          amount: 50,
+          redeemed: false,
+          redeemedPoints: 0,
+          redeemedAt: '',
+          createdAt: Date.now()
+        }
+      ];
+    }
 
-      base.rpg = {
-        exp: clampedExp,
-        maxExp: MAX_EXP,
-        rewardText:
-          typeof source.rpg.rewardText === 'string'
-            ? source.rpg.rewardText.slice(0, 120)
-            : base.rpg.rewardText,
-        completedCycles: safeCycles
-      };
+    if (Array.isArray(source.pointLogs)) {
+      base.pointLogs = source.pointLogs
+        .map(sanitizePointLog)
+        .filter(Boolean)
+        .slice(0, MAX_LOGS);
     }
 
     return base;
@@ -357,6 +512,8 @@
           var hasKnownKeys =
             Array.isArray(payload.futureLog) ||
             Array.isArray(payload.weeklyPool) ||
+            Array.isArray(payload.rewardItems) ||
+            (payload.stats && typeof payload.stats === 'object') ||
             (payload.checkInBuffer && typeof payload.checkInBuffer === 'object') ||
             (payload.rpg && typeof payload.rpg === 'object');
 
@@ -383,7 +540,9 @@
   global.PaperBujo.Storage = {
     STORAGE_KEY: STORAGE_KEY,
     SCHEMA_VERSION: SCHEMA_VERSION,
-    MAX_EXP: MAX_EXP,
+    DEFAULT_TASK_POINTS: DEFAULT_TASK_POINTS,
+    MAX_LOGS: MAX_LOGS,
+    MAX_HISTORY: MAX_HISTORY,
     normalizeDateInput: normalizeDateInput,
     getLocalDateISO: getLocalDateISO,
     createDefaultState: createDefaultState,

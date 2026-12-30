@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="紙上收件匣">
-  <title>紙上收件匣 — 離線子彈筆記與每日任務板</title>
+  <title>紙上收件匣 — 離線子彈筆記與積分手帳</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23F7F4EF' stroke='%23354F44' stroke-width='3'/%3E%3Ccircle cx='20' cy='22' r='3.5' fill='%23354F44'/%3E%3Cline x1='30' y1='22' x2='48' y2='22' stroke='%232B2E2C' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='34' r='3.5' fill='%23354F44'/%3E%3Cline x1='30' y1='34' x2='44' y2='34' stroke='%232B2E2C' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M17 44 L23 50 M23 44 L17 50' stroke='%23354F44' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='30' y1='47' x2='46' y2='47' stroke='%238A8E87' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -17,23 +17,52 @@
 <body>
   <div class="notebook">
     <header class="notebook-header">
-      <div>
-        <h1 class="brand-title">紙上收件匣</h1>
-        <p class="brand-subtitle">每日花三分鐘整理，接著關掉螢幕，回歸實體紙筆。</p>
+      <div class="header-top">
+        <div>
+          <h1 class="brand-title">紙上收件匣</h1>
+          <p class="brand-subtitle">每日花三分鐘整理，接著關掉螢幕，回歸實體紙筆。</p>
+        </div>
+        <div class="header-meta">
+          <time id="today-date" class="today-date"></time>
+          <div class="symbol-legend" aria-label="子彈筆記符號說明">
+            <span><span class="symbol-glyph">•</span>待辦</span>
+            <span><span class="symbol-glyph">×</span>完成</span>
+            <span><span class="symbol-glyph">&gt;</span>移轉</span>
+            <span><span class="symbol-glyph">○</span>事件</span>
+          </div>
+        </div>
       </div>
-      <div class="header-meta">
-        <time id="today-date" class="today-date"></time>
-        <div class="symbol-legend" aria-label="子彈筆記符號說明">
-          <span><span class="symbol-glyph">•</span>待辦</span>
-          <span><span class="symbol-glyph">×</span>完成</span>
-          <span><span class="symbol-glyph">&gt;</span>移轉</span>
-          <span><span class="symbol-glyph">○</span>事件</span>
+
+      <!-- Fixed Header Status Bar: EXP + Available Points -->
+      <div id="header-status-bar" class="status-bar" aria-label="經驗值與積分狀態">
+        <div class="status-exp-group">
+          <span class="status-label">EXP</span>
+          <div
+            id="header-exp-bar"
+            class="status-exp-track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="50"
+            aria-valuenow="0"
+            aria-label="EXP 進度條"
+          >
+            <div id="header-exp-fill" class="status-exp-fill"></div>
+            <div class="status-exp-ticks" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+          <span id="header-exp-value" class="status-exp-value">0</span>
+        </div>
+
+        <div class="status-points-group">
+          <span class="status-label">目前積分：</span>
+          <span id="header-points-value" class="status-points-value">0 pt</span>
         </div>
       </div>
     </header>
 
     <main class="notebook-spread">
-      <!-- Left Page: Inbox & Planning -->
+      <!-- Left Page: Future Log & Weekly Pool -->
       <div class="spread-column">
         <!-- 1. Future Log -->
         <section class="sheet" aria-labelledby="future-heading">
@@ -83,27 +112,52 @@
           <ul id="future-list" class="entry-list" aria-live="polite"></ul>
         </section>
 
-        <!-- 2. Weekly Pool -->
+        <!-- 2. Weekly Pool (Deadline EXP & Points) -->
         <section class="sheet" aria-labelledby="pool-heading">
           <div class="sheet-header">
             <div class="sheet-title-group">
               <h2 id="pool-heading" class="sheet-title">本週待辦池</h2>
               <span class="sheet-en">Weekly Pool</span>
             </div>
-            <span id="pool-count" class="sheet-meta">今日已選 0 / 5</span>
+            <span id="pool-count" class="sheet-meta">0 件待辦</span>
           </div>
-          <p class="sheet-desc">先將本週雜事集中於此，點擊符號可切換狀態（• → × → &gt;），每天挑選 3～5 件進入今日。</p>
+          <p class="sheet-desc">點擊符號切換狀態（• → × → &gt;）。有填截止日者：如期完成加 EXP 與積分，逾期完成倒扣，誤點可安全回退。</p>
 
           <form id="pool-form" class="entry-form" autocomplete="off">
-            <div class="form-row form-row--inline">
+            <div class="form-row">
               <input
                 id="pool-title-input"
                 class="field-input"
                 type="text"
-                placeholder="輸入這週需要處理的事，按 Enter 加入…"
+                placeholder="輸入這週需要處理的事…"
                 maxlength="140"
                 required
               >
+            </div>
+            <div class="form-row pool-meta-row">
+              <label class="inline-field">
+                <span class="inline-field-label">死線</span>
+                <input
+                  id="pool-deadline-input"
+                  class="field-input field-input--compact"
+                  type="date"
+                  aria-label="截止日期（選填）"
+                >
+              </label>
+              <label class="inline-field">
+                <span class="inline-field-label">分值</span>
+                <input
+                  id="pool-points-input"
+                  class="field-input field-input--num"
+                  type="number"
+                  min="0"
+                  max="9999"
+                  step="1"
+                  value="10"
+                  aria-label="加減分值"
+                >
+                <span class="inline-field-unit">pt</span>
+              </label>
               <button type="submit" class="btn btn--primary">加入</button>
             </div>
           </form>
@@ -114,113 +168,125 @@
         </section>
       </div>
 
-      <!-- Right Page: Check-in Buffer, Paper-Sync & Lightweight RPG -->
+      <!-- Right Page: Unified Transfer Zone & Points Redemption -->
       <div class="spread-column">
-        <!-- 3. Multi-day Check-in Buffer -->
-        <section class="sheet" aria-labelledby="buffer-heading">
+        <!-- 3. Single Unified Paper Transfer Zone -->
+        <section class="sheet sheet--paper-sync" aria-labelledby="transfer-heading">
           <div class="sheet-header">
             <div class="sheet-title-group">
-              <h2 id="buffer-heading" class="sheet-title">多日打卡暫存區</h2>
-              <span class="sheet-en">Check-in Buffer</span>
+              <h2 id="transfer-heading" class="sheet-title">抄到紙上・多日暫存區</h2>
+              <span class="sheet-en">Paper Transfer</span>
             </div>
             <span id="buffer-summary" class="sheet-meta">待轉移 0 天</span>
           </div>
-          <p class="sheet-desc">即使隔了數日才謄寫至實體拍紙本，期間的勾選與備註也會保留為「待轉移」，不會自動歸零。</p>
+          <p class="sheet-desc">待辦完成時會自動暫存於此，即使隔數日才抄寫也不會跨日消失。抄完後按一次即可轉移並清空列表。</p>
 
           <div class="buffer-toolbar">
             <div class="buffer-toolbar-group">
-              <div class="date-mode-toggle" role="group" aria-label="顯示天數切換">
+              <div class="date-mode-toggle" role="group" aria-label="檢視範圍">
                 <button type="button" class="date-mode-btn is-active" data-buffer-range="3">近 3 天</button>
                 <button type="button" class="date-mode-btn" data-buffer-range="7">近 7 天</button>
               </div>
-              <form id="buffer-backfill-form" class="backfill-form" autocomplete="off">
-                <input
-                  id="buffer-backfill-date"
-                  class="field-input field-input--compact"
-                  type="date"
-                  aria-label="補填前幾天日期"
-                  required
-                >
-                <button type="submit" class="btn btn--outline btn--compact">補填日期</button>
-              </form>
+              <button type="button" id="buffer-add-today-btn" class="btn btn--ghost">記錄今日</button>
+              <button type="button" id="buffer-pull-open-btn" class="btn btn--ghost">帶入未完成待辦</button>
             </div>
-            <label class="toggle-check">
-              <input type="checkbox" id="buffer-hide-transferred">
-              <span>隱藏已轉移項目</span>
-            </label>
+            <form id="buffer-backfill-form" class="backfill-form" autocomplete="off">
+              <input
+                id="buffer-backfill-date"
+                class="field-input field-input--compact"
+                type="date"
+                aria-label="補填前幾天日期"
+                required
+              >
+              <button type="submit" class="btn btn--outline btn--compact">補填日期</button>
+            </form>
           </div>
 
           <ul id="buffer-list" class="buffer-list" aria-live="polite"></ul>
-          <p id="buffer-hidden-note" class="buffer-hidden-note" hidden></p>
 
           <div class="buffer-batch-actions">
             <button type="button" id="buffer-copy-btn" class="btn btn--outline">一鍵複製待轉移文字</button>
-            <button type="button" id="buffer-mark-transferred-btn" class="btn btn--primary">標記所選為已轉移至紙本</button>
+            <button type="button" id="buffer-transfer-clear-btn" class="btn btn--primary">確認已抄至紙上（一鍵轉移並清空）</button>
           </div>
           <p id="buffer-feedback" class="inline-hint buffer-feedback" aria-live="polite"></p>
+
+          <details id="transfer-history-details" class="history-details" hidden>
+            <summary id="transfer-history-summary" class="history-summary"></summary>
+            <div id="transfer-history-list" class="history-list"></div>
+          </details>
         </section>
 
-        <!-- 4. Daily Paper-Sync -->
-        <section class="sheet sheet--paper-sync" aria-labelledby="sync-heading">
+        <!-- 4. Points Redemption List (Shopping / Relax) & Ledger -->
+        <section class="sheet" aria-labelledby="rewards-heading">
           <div class="sheet-header">
             <div class="sheet-title-group">
-              <h2 id="sync-heading" class="sheet-title">「抄到紙上」確認區</h2>
-              <span class="sheet-en">Daily Paper-Sync</span>
+              <h2 id="rewards-heading" class="sheet-title">積分兌換清單</h2>
+              <span class="sheet-en">Redeem</span>
             </div>
-            <span id="sync-count" class="sheet-meta">0 件</span>
+            <label class="rate-setting">
+              <span>1 金額 =</span>
+              <input
+                id="point-rate-input"
+                class="field-input field-input--rate"
+                type="number"
+                min="0.01"
+                max="1000"
+                step="0.1"
+                value="1"
+                aria-label="金額換算積分比例"
+              >
+              <span>pt</span>
+            </label>
           </div>
-          <p class="sheet-desc">照著這份精簡清單抄到拍紙本上，狀態將保持不跨日清除，待下次手動更新。</p>
+          <p class="sheet-desc">規劃想買的物品或放鬆時光；金額與所需積分連動，已兌換後調整金額會自動依差額多退少補。</p>
 
-          <div class="paper-card">
-            <div class="paper-card-header">
-              <span>TODAY'S FOCUS</span>
-              <span id="paper-card-date"></span>
-            </div>
-            <ul id="paper-sync-list" class="paper-list" aria-live="polite"></ul>
+          <div class="category-tabs" role="tablist" aria-label="清單分類篩選">
+            <button type="button" class="cat-tab is-active" data-reward-filter="all">全部</button>
+            <button type="button" class="cat-tab" data-reward-filter="shop">購物清單</button>
+            <button type="button" class="cat-tab" data-reward-filter="relax">放鬆清單</button>
           </div>
 
-          <div id="sync-controls" class="sync-actions"></div>
-        </section>
-
-        <!-- 5. Lightweight RPG Daily Quests & EXP -->
-        <section class="sheet" aria-labelledby="rpg-heading">
-          <div class="sheet-header">
-            <div class="sheet-title-group">
-              <h2 id="rpg-heading" class="sheet-title">每日任務與經驗值</h2>
-              <span class="sheet-en">EXP &amp; Reward</span>
-            </div>
-            <span id="rpg-cycles-badge" class="sheet-meta">累計達成 0 次</span>
-          </div>
-          <p class="sheet-desc">每完成一件今日核心任務便點擊打勾，推動底部 EXP 條前進一格。</p>
-
-          <ul id="rpg-quest-list" class="rpg-quest-list" aria-live="polite"></ul>
-
-          <div class="exp-panel">
-            <div class="exp-header">
-              <span class="exp-label">EXP 經驗值條</span>
-              <span id="exp-counter" class="exp-count">0 / 5</span>
-            </div>
-            <div id="exp-bar" class="exp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" aria-label="經驗值進度"></div>
-
-            <div class="reward-box">
-              <div class="reward-label-row">
-                <label for="reward-input" class="reward-label">集滿 5 格的小獎勵</label>
-                <span id="reward-history-text" class="reward-history">歷史集滿：0 次</span>
+          <form id="reward-form" class="entry-form" autocomplete="off">
+            <div class="form-row">
+              <div class="date-mode-toggle" role="group" aria-label="項目分類">
+                <button type="button" class="date-mode-btn is-active" data-reward-cat="shop">購物清單</button>
+                <button type="button" class="date-mode-btn" data-reward-cat="relax">放鬆清單</button>
               </div>
               <input
-                id="reward-input"
-                class="field-input reward-input"
+                id="reward-title-input"
+                class="field-input field-input--title"
                 type="text"
-                placeholder="例如：安心玩 1 小時遊戲、或開心地換一管新墨水"
+                placeholder="例如：一管新墨水、安心玩 1 小時遊戲"
                 maxlength="120"
+                required
               >
-              <div id="reward-ready-area" class="reward-ready" hidden>
-                <p class="reward-ready-text">已達成獎勵條件</p>
-                <button type="button" id="claim-reward-btn" class="btn btn--primary">領取獎勵並重置 EXP 條</button>
-              </div>
-              <p id="reward-feedback" class="reward-feedback" hidden aria-live="polite"></p>
             </div>
-          </div>
+            <div class="form-row pool-meta-row">
+              <label class="inline-field">
+                <span class="inline-field-label">金額／額度</span>
+                <input
+                  id="reward-amount-input"
+                  class="field-input field-input--amount"
+                  type="number"
+                  min="0"
+                  max="999999"
+                  step="1"
+                  placeholder="100"
+                  required
+                >
+              </label>
+              <span id="reward-preview-pts" class="preview-pts">= 0 pt</span>
+              <button type="submit" class="btn btn--primary">加入清單</button>
+            </div>
+          </form>
+
+          <p id="reward-feedback" class="inline-hint" aria-live="polite"></p>
+          <ul id="reward-list" class="entry-list" aria-live="polite"></ul>
+
+          <details id="ledger-details" class="history-details">
+            <summary id="ledger-summary" class="history-summary">近期積分收支紀錄（0 筆）</summary>
+            <ul id="point-ledger-list" class="ledger-list"></ul>
+          </details>
         </section>
       </div>
     </main>

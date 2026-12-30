@@ -4,6 +4,7 @@
   --bg-sheet: #FCFBF8;
   --bg-subtle: #EFECE5;
   --bg-moss-soft: #E8EFEA;
+  --bg-brick-soft: #F4E9E7;
 
   --ink-primary: #2B2E2C;
   --ink-secondary: #5F6561;
@@ -13,6 +14,10 @@
   --accent-moss: #354F44;
   --accent-moss-hover: #293F36;
   --accent-moss-border: #B8C7BE;
+
+  /* Low-saturation brick-red / warm umber for overdue or negative balance */
+  --accent-brick: #7D4641;
+  --accent-brick-border: #D9BDB9;
 
   --rule-hairline: #E2DDD4;
   --rule-strong: #C9C2B6;
@@ -33,5 +38,5 @@
   --radius-sm: 2px;
   --radius-md: 4px;
 
-  --max-width: 1060px;
+  --max-width: 1080px;
 }

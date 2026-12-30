@@ -8,32 +8,38 @@
   var uiState = {
     editingFutureId: null,
     confirmDeleteId: null,
+    confirmTransferClear: false,
     poolHint: '',
+    poolHintIsWarn: false,
     bufferFeedback: '',
-    deselectedBufferDates: {},
+    rewardFilter: 'all',
+    newRewardCategory: 'shop',
     rewardFeedback: '',
+    rewardFeedbackIsWarn: false,
     backupMessage: '',
     backupIsError: false
   };
 
-  var hintTimer = null;
+  var poolTimer = null;
   var bufferTimer = null;
-  var backupTimer = null;
   var rewardTimer = null;
+  var backupTimer = null;
 
   function render() {
     Render.renderAll(Store.getState(), uiState);
   }
 
-  function setPoolHint(message) {
+  function setPoolHint(message, isWarn) {
     uiState.poolHint = message;
+    uiState.poolHintIsWarn = Boolean(isWarn);
     render();
-    if (hintTimer) clearTimeout(hintTimer);
+    if (poolTimer) clearTimeout(poolTimer);
     if (message) {
-      hintTimer = setTimeout(function () {
+      poolTimer = setTimeout(function () {
         uiState.poolHint = '';
+        uiState.poolHintIsWarn = false;
         render();
-      }, 3600);
+      }, 4200);
     }
   }
 
@@ -45,7 +51,21 @@
       bufferTimer = setTimeout(function () {
         uiState.bufferFeedback = '';
         render();
-      }, 4500);
+      }, 4800);
+    }
+  }
+
+  function setRewardFeedback(message, isWarn) {
+    uiState.rewardFeedback = message;
+    uiState.rewardFeedbackIsWarn = Boolean(isWarn);
+    render();
+    if (rewardTimer) clearTimeout(rewardTimer);
+    if (message) {
+      rewardTimer = setTimeout(function () {
+        uiState.rewardFeedback = '';
+        uiState.rewardFeedbackIsWarn = false;
+        render();
+      }, 4800);
     }
   }
 
@@ -61,32 +81,6 @@
         render();
       }, 4500);
     }
-  }
-
-  function setRewardFeedback(message) {
-    uiState.rewardFeedback = message;
-    render();
-    if (rewardTimer) clearTimeout(rewardTimer);
-    if (message) {
-      rewardTimer = setTimeout(function () {
-        uiState.rewardFeedback = '';
-        render();
-      }, 5000);
-    }
-  }
-
-  function copyTextOffline(text) {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      return navigator.clipboard.writeText(text).then(
-        function () {
-          return true;
-        },
-        function () {
-          return fallbackCopyText(text);
-        }
-      );
-    }
-    return Promise.resolve(fallbackCopyText(text));
   }
 
   function fallbackCopyText(text) {
@@ -106,19 +100,18 @@
     }
   }
 
-  function getSelectedPendingDates() {
-    var visible = Store.getVisibleBufferRows();
-    return visible.rows
-      .filter(function (row) {
-        return (
-          row.hasContent &&
-          !row.isTransferred &&
-          !uiState.deselectedBufferDates[row.date]
-        );
-      })
-      .map(function (row) {
-        return row.date;
-      });
+  function copyTextOffline(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(
+        function () {
+          return true;
+        },
+        function () {
+          return fallbackCopyText(text);
+        }
+      );
+    }
+    return Promise.resolve(fallbackCopyText(text));
   }
 
   function initFutureForm() {
@@ -168,27 +161,34 @@
   function initPoolForm() {
     var form = document.getElementById('pool-form');
     var titleInput = document.getElementById('pool-title-input');
+    var deadlineInput = document.getElementById('pool-deadline-input');
+    var pointsInput = document.getElementById('pool-points-input');
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
-      var result = Store.addPoolTask(titleInput.value);
+      var result = Store.addPoolTask({
+        title: titleInput.value,
+        deadline: deadlineInput.value,
+        pointsValue: pointsInput.value
+      });
       if (result.ok) {
         titleInput.value = '';
+        deadlineInput.value = '';
         uiState.confirmDeleteId = null;
         titleInput.focus();
       }
     });
   }
 
-  function initBufferControls() {
+  function initTransferControls() {
     var rangeButtons = document.querySelectorAll('[data-buffer-range]');
+    var addTodayBtn = document.getElementById('buffer-add-today-btn');
+    var pullOpenBtn = document.getElementById('buffer-pull-open-btn');
     var backfillForm = document.getElementById('buffer-backfill-form');
     var backfillDateInput = document.getElementById('buffer-backfill-date');
-    var hideCheck = document.getElementById('buffer-hide-transferred');
     var copyBtn = document.getElementById('buffer-copy-btn');
-    var markBtn = document.getElementById('buffer-mark-transferred-btn');
+    var transferBtn = document.getElementById('buffer-transfer-clear-btn');
 
-    // Default backfill date to yesterday for quick catch-up
     var now = new Date();
     var yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
     backfillDateInput.value = Storage.getLocalDateISO(yesterday);
@@ -201,30 +201,44 @@
       });
     });
 
-    backfillForm.addEventListener('submit', function (event) {
-      event.preventDefault();
-      var result = Store.backfillBufferDate(backfillDateInput.value);
-      if (result.ok) {
-        delete uiState.deselectedBufferDates[result.date];
-        setBufferFeedback(
-          result.existed
-            ? '日期 ' + result.date + ' 已存在於列表中，可直接補寫紀錄。'
-            : '已新增補填日期 ' + result.date + '，可補記核心項目與備註。'
-        );
-      } else if (result.error) {
-        setBufferFeedback(result.error);
+    addTodayBtn.addEventListener('click', function () {
+      uiState.confirmTransferClear = false;
+      var res = Store.ensureBufferDate(Store.getTodayISO());
+      if (res.ok) {
+        setBufferFeedback('已開啟今日暫存卡片，可補記項目或備註。');
       }
     });
 
-    hideCheck.addEventListener('change', function () {
-      Store.toggleHideTransferred();
+    pullOpenBtn.addEventListener('click', function () {
+      uiState.confirmTransferClear = false;
+      var res = Store.pullOpenTasksToTodayBuffer();
+      if (!res.ok && res.message) {
+        setBufferFeedback(res.message);
+      } else if (res.added > 0) {
+        setBufferFeedback('已帶入 ' + res.added + ' 件未完成待辦至今日暫存區。');
+      } else {
+        setBufferFeedback('未完成待辦皆已在今日暫存清單中。');
+      }
+    });
+
+    backfillForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      uiState.confirmTransferClear = false;
+      var res = Store.ensureBufferDate(backfillDateInput.value);
+      if (res.ok) {
+        setBufferFeedback(
+          res.existed
+            ? '日期 ' + res.date + ' 已在列表中，可直接補寫紀錄。'
+            : '已新增補填日期 ' + res.date + '。'
+        );
+      } else if (res.error) {
+        setBufferFeedback(res.error);
+      }
     });
 
     copyBtn.addEventListener('click', function () {
-      var selected = getSelectedPendingDates();
-      var built = Store.buildPendingTransferText(
-        selected.length > 0 ? selected : null
-      );
+      uiState.confirmTransferClear = false;
+      var built = Store.buildPendingTransferText();
       if (!built.ok) {
         setBufferFeedback('目前沒有待轉移的紀錄可複製。');
         return;
@@ -244,43 +258,81 @@
       });
     });
 
-    markBtn.addEventListener('click', function () {
-      var selected = getSelectedPendingDates();
-      if (selected.length === 0) {
-        setBufferFeedback('請先勾選至少一筆待轉移日期。');
+    transferBtn.addEventListener('click', function () {
+      if (!uiState.confirmTransferClear) {
+        uiState.confirmTransferClear = true;
+        render();
         return;
       }
-      var result = Store.markBufferDatesTransferred(selected);
-      if (result.ok) {
-        selected.forEach(function (dateISO) {
-          delete uiState.deselectedBufferDates[dateISO];
-        });
+      uiState.confirmTransferClear = false;
+      var res = Store.confirmTransferAndClear();
+      if (res.ok) {
         setBufferFeedback(
-          '已將 ' + result.count + ' 天紀錄標記為「已轉移至紙本」。'
+          res.dayCount > 0
+            ? '已將 ' +
+                res.dayCount +
+                ' 天（共 ' +
+                res.itemCount +
+                ' 筆）標記為已轉移並清空，可安心關掉螢幕。'
+            : '已清空暫存列表，可安心關掉螢幕。'
         );
       }
     });
   }
 
-  function initRpgControls() {
-    var rewardInput = document.getElementById('reward-input');
-    var claimBtn = document.getElementById('claim-reward-btn');
+  function initRewardControls() {
+    var rateInput = document.getElementById('point-rate-input');
+    var form = document.getElementById('reward-form');
+    var titleInput = document.getElementById('reward-title-input');
+    var amountInput = document.getElementById('reward-amount-input');
+    var previewPts = document.getElementById('reward-preview-pts');
+    var filterBtns = document.querySelectorAll('[data-reward-filter]');
+    var catBtns = document.querySelectorAll('[data-reward-cat]');
 
-    rewardInput.addEventListener('input', function () {
-      Store.updateRewardText(rewardInput.value);
+    rateInput.addEventListener('change', function () {
+      var res = Store.setPointRate(rateInput.value);
+      if (!res.ok) {
+        rateInput.value = String(Store.getState().stats.pointRate);
+      } else {
+        setRewardFeedback(
+          '已更新換算比例：1 金額 = ' + Store.getState().stats.pointRate + ' pt',
+          false
+        );
+      }
     });
 
-    claimBtn.addEventListener('click', function () {
-      var result = Store.claimReward();
-      if (result.ok) {
-        var suffix = result.rewardText ? '：「' + result.rewardText + '」' : '';
-        setRewardFeedback(
-          '已領取獎勵' +
-            suffix +
-            '，EXP 條已重置。累計達成 ' +
-            result.completedCycles +
-            ' 次。'
-        );
+    amountInput.addEventListener('input', function () {
+      previewPts.textContent =
+        '= ' + Store.calcPointsFromAmount(amountInput.value || 0) + ' pt';
+    });
+
+    filterBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        uiState.rewardFilter = btn.getAttribute('data-reward-filter');
+        render();
+      });
+    });
+
+    catBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        uiState.newRewardCategory = btn.getAttribute('data-reward-cat');
+        render();
+      });
+    });
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var res = Store.addRewardItem({
+        category: uiState.newRewardCategory,
+        title: titleInput.value,
+        amount: amountInput.value
+      });
+      if (res.ok) {
+        titleInput.value = '';
+        amountInput.value = '';
+        previewPts.textContent = '= 0 pt';
+        uiState.confirmDeleteId = null;
+        titleInput.focus();
       }
     });
   }
@@ -311,7 +363,7 @@
         }
         uiState.editingFutureId = null;
         uiState.confirmDeleteId = null;
-        uiState.deselectedBufferDates = {};
+        uiState.confirmTransferClear = false;
         Store.replaceState(result.state);
         setBackupMessage('已成功匯入 JSON 備份資料', false);
       });
@@ -320,6 +372,14 @@
 
   function initDelegatedEvents() {
     document.addEventListener('click', function (event) {
+      if (
+        uiState.confirmTransferClear &&
+        !event.target.closest('#buffer-transfer-clear-btn')
+      ) {
+        uiState.confirmTransferClear = false;
+        render();
+      }
+
       var target = event.target.closest('[data-action]');
       if (!target) {
         if (uiState.confirmDeleteId) {
@@ -337,7 +397,9 @@
         action !== 'ask-delete-future' &&
         action !== 'confirm-delete-future' &&
         action !== 'ask-delete-pool' &&
-        action !== 'confirm-delete-pool'
+        action !== 'confirm-delete-pool' &&
+        action !== 'ask-delete-reward' &&
+        action !== 'confirm-delete-reward'
       ) {
         uiState.confirmDeleteId = null;
       }
@@ -366,16 +428,10 @@
           Store.deleteFutureItem(id);
           break;
 
-        case 'cycle-pool-status':
-          Store.cyclePoolStatus(id);
-          break;
-
-        case 'toggle-today': {
-          var pickResult = Store.toggleTodayPick(id);
-          if (!pickResult.ok && pickResult.message) {
-            setPoolHint(pickResult.message);
-          } else {
-            uiState.poolHint = '';
+        case 'cycle-pool-status': {
+          var res = Store.cyclePoolStatus(id);
+          if (res.ok && res.message) {
+            setPoolHint(res.message, res.message.indexOf('逾期') !== -1);
           }
           break;
         }
@@ -394,21 +450,6 @@
           Store.clearCompletedPoolTasks();
           break;
 
-        case 'clear-today-picks':
-          Store.clearTodaySelection();
-          break;
-
-        case 'import-today-to-buffer': {
-          var imported = Store.importTodayCoreToBuffer(dateISO);
-          if (imported.ok && imported.added > 0) {
-            delete uiState.deselectedBufferDates[dateISO];
-            setBufferFeedback('已帶入 ' + imported.added + ' 件今日核心任務。');
-          } else {
-            setBufferFeedback('今日核心任務皆已在暫存清單中。');
-          }
-          break;
-        }
-
         case 'cycle-buffer-item':
           Store.cycleBufferItemStatus(dateISO, id);
           break;
@@ -417,21 +458,33 @@
           Store.deleteBufferItem(dateISO, id);
           break;
 
-        case 'set-buffer-pending':
-          delete uiState.deselectedBufferDates[dateISO];
-          Store.setBufferDateTransferStatus(dateISO, 'pending');
+        case 'toggle-redeem-reward': {
+          var redeemRes = Store.toggleRedeemRewardItem(id);
+          if (redeemRes.ok) {
+            if (redeemRes.redeemed) {
+              var msg = '已兌換並扣除 ' + redeemRes.cost + ' pt';
+              if (redeemRes.negativeBalance) {
+                msg += '（目前積分為負值，提醒留意額度）';
+              }
+              setRewardFeedback(msg, redeemRes.negativeBalance);
+            } else {
+              setRewardFeedback(
+                '已取消兌換並退回 ' + redeemRes.refund + ' pt',
+                false
+              );
+            }
+          }
+          break;
+        }
+
+        case 'ask-delete-reward':
+          uiState.confirmDeleteId = 'reward:' + id;
+          render();
           break;
 
-        case 'confirm-paper-sync':
-          Store.confirmPaperSync();
-          break;
-
-        case 'reset-paper-sync':
-          Store.resetPaperSync();
-          break;
-
-        case 'toggle-rpg-done':
-          Store.toggleRpgTaskDone(id);
+        case 'confirm-delete-reward':
+          uiState.confirmDeleteId = null;
+          Store.deleteRewardItem(id);
           break;
 
         default:
@@ -442,16 +495,19 @@
     document.addEventListener('change', function (event) {
       var target = event.target;
       if (!target || !target.getAttribute) return;
-      var action = target.getAttribute('data-action');
-      var dateISO = target.getAttribute('data-date');
-
-      if (action === 'toggle-buffer-select' && dateISO) {
-        if (target.checked) {
-          delete uiState.deselectedBufferDates[dateISO];
+      if (target.getAttribute('data-action') === 'edit-reward-amount') {
+        var id = target.getAttribute('data-id');
+        var res = Store.updateRewardItemAmount(id, target.value);
+        if (res.ok && res.delta !== 0) {
+          var sign = res.delta > 0 ? '+' : '';
+          var msg = '金額已更新，積分差額調整 ' + sign + res.delta + ' pt';
+          if (res.negativeBalance) {
+            msg += '（目前積分為負值）';
+          }
+          setRewardFeedback(msg, res.negativeBalance || res.delta < 0);
         } else {
-          uiState.deselectedBufferDates[dateISO] = true;
+          render();
         }
-        render();
       }
     });
 
@@ -479,10 +535,13 @@
     document.addEventListener('keydown', function (event) {
       if (
         event.key === 'Escape' &&
-        (uiState.editingFutureId || uiState.confirmDeleteId)
+        (uiState.editingFutureId ||
+          uiState.confirmDeleteId ||
+          uiState.confirmTransferClear)
       ) {
         uiState.editingFutureId = null;
         uiState.confirmDeleteId = null;
+        uiState.confirmTransferClear = false;
         render();
       }
     });
@@ -527,7 +586,6 @@
         if (!titleInput) return;
         var addRes = Store.addBufferItem(dateISO, titleInput.value, 'done');
         if (addRes.ok) {
-          delete uiState.deselectedBufferDates[dateISO];
           titleInput.value = '';
         }
       }
@@ -547,8 +605,8 @@
     Store.subscribe(render);
     initFutureForm();
     initPoolForm();
-    initBufferControls();
-    initRpgControls();
+    initTransferControls();
+    initRewardControls();
     initBackupControls();
     initDelegatedEvents();
     registerOfflineCache();

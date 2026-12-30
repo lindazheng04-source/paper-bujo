@@ -2,10 +2,10 @@
   'use strict';
 
   var Storage = global.PaperBujo.Storage;
-  var MAX_DAILY_PICKS = 5;
   var WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
   var DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
   var FULL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+  var EXP_CYCLE = 50;
   var STATUS_GLYPH = {
     todo: '•',
     done: '×',
@@ -99,15 +99,58 @@
     return Storage.getLocalDateISO(d) + ' ' + formatTimeHHMM(d);
   }
 
-  function getRecentDatesISO(days) {
+  function getCutoffDateISO(days) {
     var count = days === 7 ? 7 : 3;
-    var dates = [];
     var now = new Date();
-    for (var i = 0; i < count; i += 1) {
-      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      dates.push(Storage.getLocalDateISO(d));
+    var cutoff = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - (count - 1)
+    );
+    return Storage.getLocalDateISO(cutoff);
+  }
+
+  function addPointLog(label, delta) {
+    if (!delta || delta === 0) return;
+    state.pointLogs.unshift({
+      id: Storage.generateId('pl'),
+      date: getTodayISO(),
+      label: String(label || '').slice(0, 160),
+      delta: Math.round(delta)
+    });
+    if (state.pointLogs.length > Storage.MAX_LOGS) {
+      state.pointLogs = state.pointLogs.slice(0, Storage.MAX_LOGS);
     }
-    return dates;
+  }
+
+  function calcPointsFromAmount(amount, rate) {
+    var a = Number(amount);
+    var r = Number(rate !== undefined ? rate : state.stats.pointRate);
+    if (!Number.isFinite(a) || a < 0) return 0;
+    if (!Number.isFinite(r) || r <= 0) r = 1;
+    return Math.max(0, Math.round(a * r));
+  }
+
+  function getExpProgress() {
+    var exp = state.stats.exp;
+    if (exp < 0) {
+      return {
+        exp: exp,
+        cycle: EXP_CYCLE,
+        filledRatio: 0,
+        inCycle: exp,
+        isNegative: true
+      };
+    }
+    var remainder = exp % EXP_CYCLE;
+    var inCycle = exp > 0 && remainder === 0 ? EXP_CYCLE : remainder;
+    return {
+      exp: exp,
+      cycle: EXP_CYCLE,
+      filledRatio: Math.min(1, inCycle / EXP_CYCLE),
+      inCycle: inCycle,
+      isNegative: false
+    };
   }
 
   /* 1. Future Log */
@@ -167,7 +210,7 @@
     persistAndNotify();
   }
 
-  /* Check-in Buffer internal helpers */
+  /* Buffer internal helpers */
   function findBufferEntryByDate(dateISO) {
     return state.checkInBuffer.entries.find(function (entry) {
       return entry.date === dateISO;
@@ -194,8 +237,13 @@
     return created;
   }
 
+  function hasEntryContent(entry) {
+    if (!entry) return false;
+    return entry.items.length > 0 || Boolean((entry.note || '').trim());
+  }
+
   function syncTaskToTodayBuffer(task) {
-    if (!task || !task.isToday) return;
+    if (!task) return;
     var today = getTodayISO();
     var entry = ensureBufferEntry(today);
     if (!entry) return;
@@ -215,47 +263,34 @@
         status: task.status
       });
     }
-
-    // Any new check-in update marks the day's record pending transfer
     entry.transferStatus = 'pending';
-    entry.transferredAt = '';
   }
 
-  /* EXP helpers for Today tasks (strictly independent of transferStatus) */
-  function applyExpForDone(task) {
-    if (!task.isToday) return;
-    if (task.creditedCycle === null && state.rpg.exp < state.rpg.maxExp) {
-      state.rpg.exp += 1;
-      task.creditedCycle = state.rpg.completedCycles;
+  /* 2. Weekly Pool (Deadline EXP & Points Scoring) */
+  function addPoolTask(payload) {
+    var title = (payload.title || '').trim();
+    if (!title) return { ok: false };
+
+    var deadline = Storage.normalizeDateInput(payload.deadline);
+    if (!FULL_DATE_PATTERN.test(deadline)) {
+      deadline = '';
     }
-  }
 
-  function revertExpForUndone(task) {
-    if (
-      task.creditedCycle === state.rpg.completedCycles &&
-      state.rpg.exp > 0
-    ) {
-      state.rpg.exp -= 1;
-      task.creditedCycle = null;
-    }
-  }
-
-  function markPaperPending() {
-    state.paperSync.transferStatus = 'pending';
-    state.paperSync.synced = false;
-  }
-
-  /* 2. Weekly Pool */
-  function addPoolTask(title) {
-    var cleanTitle = (title || '').trim();
-    if (!cleanTitle) return { ok: false };
+    var rawPts = Number(payload.pointsValue);
+    var pointsValue =
+      Number.isFinite(rawPts) && rawPts >= 0
+        ? Math.min(9999, Math.round(rawPts))
+        : Storage.DEFAULT_TASK_POINTS;
 
     state.weeklyPool.push({
       id: Storage.generateId('wp'),
-      title: cleanTitle.slice(0, 140),
+      title: title.slice(0, 140),
       status: 'todo',
-      isToday: false,
-      creditedCycle: null,
+      deadline: deadline,
+      pointsValue: pointsValue,
+      completedDate: '',
+      scoredDelta: 0,
+      isOverdue: false,
       createdAt: Date.now()
     });
     persistAndNotify();
@@ -266,73 +301,87 @@
     var task = state.weeklyPool.find(function (item) {
       return item.id === id;
     });
-    if (!task) return;
+    if (!task) return { ok: false };
 
+    var today = getTodayISO();
     var prevStatus = task.status;
+    var scoreFeedback = '';
+
     if (prevStatus === 'todo') {
       task.status = 'done';
-      applyExpForDone(task);
+      task.completedDate = today;
+
+      if (task.deadline && task.pointsValue > 0 && task.scoredDelta === 0) {
+        if (today <= task.deadline) {
+          var gain = task.pointsValue;
+          state.stats.exp += gain;
+          state.stats.points += gain;
+          task.scoredDelta = gain;
+          task.isOverdue = false;
+          addPointLog('如期完成：' + task.title, gain);
+          scoreFeedback = '如期完成「' + task.title + '」：+' + gain + ' EXP / +' + gain + ' pt';
+        } else {
+          var penalty = -task.pointsValue;
+          state.stats.exp += penalty;
+          state.stats.points += penalty;
+          task.scoredDelta = penalty;
+          task.isOverdue = true;
+          addPointLog('逾期完成：' + task.title, penalty);
+          scoreFeedback = '逾期完成「' + task.title + '」：' + penalty + ' EXP / ' + penalty + ' pt';
+        }
+      } else {
+        task.isOverdue = Boolean(task.deadline && today > task.deadline);
+      }
+
+      syncTaskToTodayBuffer(task);
     } else if (prevStatus === 'done') {
       task.status = 'migrated';
-      revertExpForUndone(task);
+      if (task.scoredDelta !== 0) {
+        var revert = -task.scoredDelta;
+        state.stats.exp += revert;
+        state.stats.points += revert;
+        addPointLog('撤銷完成：' + task.title, revert);
+        scoreFeedback =
+          '已安全回退「' +
+          task.title +
+          '」：' +
+          (revert > 0 ? '+' : '') +
+          revert +
+          ' pt';
+        task.scoredDelta = 0;
+      }
+      task.completedDate = '';
+      task.isOverdue = false;
+      syncTaskToTodayBuffer(task);
     } else {
       task.status = 'todo';
     }
 
-    if (task.isToday) {
-      syncTaskToTodayBuffer(task);
-    }
-
     persistAndNotify();
+    return { ok: true, message: scoreFeedback };
   }
 
-  function getTodayTasks() {
-    return state.weeklyPool.filter(function (task) {
-      return task.isToday;
-    });
-  }
-
-  function toggleTodayPick(id) {
+  function updatePoolTaskMeta(id, updates) {
     var task = state.weeklyPool.find(function (item) {
       return item.id === id;
     });
     if (!task) return { ok: false };
 
-    if (task.isToday) {
-      task.isToday = false;
-      markPaperPending();
-      persistAndNotify();
-      return { ok: true, picked: false };
+    if (updates.deadline !== undefined) {
+      var d = Storage.normalizeDateInput(updates.deadline);
+      task.deadline = FULL_DATE_PATTERN.test(d) ? d : '';
     }
-
-    var currentTodayCount = getTodayTasks().length;
-    if (currentTodayCount >= MAX_DAILY_PICKS) {
-      return {
-        ok: false,
-        reason: 'limit',
-        message: '今日已選滿 5 件核心任務，維持精簡最容易專注完成。'
-      };
+    if (updates.pointsValue !== undefined) {
+      var rawPts = Number(updates.pointsValue);
+      if (Number.isFinite(rawPts) && rawPts >= 0) {
+        task.pointsValue = Math.min(9999, Math.round(rawPts));
+      }
     }
-
-    task.isToday = true;
-    if (task.status === 'migrated') {
-      task.status = 'todo';
-    }
-    markPaperPending();
     persistAndNotify();
-    return { ok: true, picked: true };
+    return { ok: true };
   }
 
   function deletePoolTask(id) {
-    var target = state.weeklyPool.find(function (item) {
-      return item.id === id;
-    });
-    if (!target) return;
-
-    if (target.isToday) {
-      markPaperPending();
-    }
-
     state.weeklyPool = state.weeklyPool.filter(function (item) {
       return item.id !== id;
     });
@@ -340,49 +389,23 @@
   }
 
   function clearCompletedPoolTasks() {
-    var hadTodayCompleted = state.weeklyPool.some(function (t) {
-      return t.status === 'done' && t.isToday;
-    });
     state.weeklyPool = state.weeklyPool.filter(function (item) {
       return item.status !== 'done';
     });
-    if (hadTodayCompleted) {
-      markPaperPending();
-    }
     persistAndNotify();
   }
 
-  function clearTodaySelection() {
-    state.weeklyPool.forEach(function (item) {
-      item.isToday = false;
-    });
-    state.paperSync = {
-      date: '',
-      synced: false,
-      syncedAt: '',
-      transferStatus: 'pending',
-      transferredAt: ''
-    };
-    persistAndNotify();
-  }
-
-  /* 3. Multi-day Check-in Buffer (Batch Transfer) */
+  /* 3. Single Unified Transfer Buffer */
   function setBufferRangeDays(days) {
     state.checkInBuffer.rangeDays = days === 7 ? 7 : 3;
     persistAndNotify();
   }
 
-  function toggleHideTransferred() {
-    state.checkInBuffer.hideTransferred = !state.checkInBuffer.hideTransferred;
-    persistAndNotify();
-  }
-
-  function backfillBufferDate(dateRaw) {
+  function ensureBufferDate(dateRaw) {
     var cleanDate = Storage.normalizeDateInput(dateRaw);
     if (!FULL_DATE_PATTERN.test(cleanDate)) {
       return { ok: false, error: '請選擇有效的日期。' };
     }
-
     var existed = Boolean(findBufferEntryByDate(cleanDate));
     ensureBufferEntry(cleanDate);
     persistAndNotify();
@@ -405,22 +428,23 @@
       status: safeStatus
     });
     entry.transferStatus = 'pending';
-    entry.transferredAt = '';
     persistAndNotify();
     return { ok: true };
   }
 
-  function importTodayCoreToBuffer(dateISO) {
-    var todayTasks = getTodayTasks();
-    if (todayTasks.length === 0) {
-      return { ok: false, message: '目前尚未選出今日核心任務。' };
+  function pullOpenTasksToTodayBuffer() {
+    var openTasks = state.weeklyPool.filter(function (t) {
+      return t.status === 'todo';
+    });
+    if (openTasks.length === 0) {
+      return { ok: false, message: '本週待辦池目前沒有未完成項目。' };
     }
 
-    var entry = ensureBufferEntry(dateISO);
-    if (!entry) return { ok: false };
-
+    var today = getTodayISO();
+    var entry = ensureBufferEntry(today);
     var added = 0;
-    todayTasks.forEach(function (task) {
+
+    openTasks.forEach(function (task) {
       var exists = entry.items.some(function (item) {
         return (
           item.sourceTaskId === task.id ||
@@ -440,7 +464,6 @@
 
     if (added > 0) {
       entry.transferStatus = 'pending';
-      entry.transferredAt = '';
       persistAndNotify();
     }
     return { ok: true, added: added };
@@ -471,6 +494,14 @@
     entry.items = entry.items.filter(function (i) {
       return i.id !== itemId;
     });
+    // Clean up completely empty date card if note is also empty
+    if (!hasEntryContent(entry)) {
+      state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
+        function (e) {
+          return e.date !== dateISO;
+        }
+      );
+    }
     persistAndNotify();
   }
 
@@ -486,124 +517,46 @@
     Storage.save(state);
   }
 
-  function hasEntryContent(entry) {
-    if (!entry) return false;
-    return entry.items.length > 0 || Boolean((entry.note || '').trim());
-  }
-
-  function markBufferDatesTransferred(dates) {
-    if (!Array.isArray(dates) || dates.length === 0) {
-      return { ok: false, count: 0 };
-    }
-
-    var ts = formatTimestamp(new Date());
-    var count = 0;
-    dates.forEach(function (dateISO) {
-      var entry = findBufferEntryByDate(dateISO);
-      if (entry && hasEntryContent(entry) && entry.transferStatus !== 'transferred') {
-        entry.transferStatus = 'transferred';
-        entry.transferredAt = ts;
-        count += 1;
-      }
-    });
-
-    if (count > 0) {
-      persistAndNotify();
-    }
-    return { ok: count > 0, count: count };
-  }
-
-  function setBufferDateTransferStatus(dateISO, transferStatus) {
-    var entry = findBufferEntryByDate(dateISO);
-    if (!entry) return;
-
-    if (transferStatus === 'transferred') {
-      entry.transferStatus = 'transferred';
-      entry.transferredAt = formatTimestamp(new Date());
-    } else {
-      entry.transferStatus = 'pending';
-      entry.transferredAt = '';
-    }
-    persistAndNotify();
-  }
-
-  function getVisibleBufferRows() {
-    var rangeDates = getRecentDatesISO(state.checkInBuffer.rangeDays);
-    var dateSet = {};
-    rangeDates.forEach(function (d) {
-      dateSet[d] = true;
-    });
-
-    // Always include backfilled dates that exist in stored entries
-    state.checkInBuffer.entries.forEach(function (entry) {
-      dateSet[entry.date] = true;
-    });
-
-    var allDates = Object.keys(dateSet).sort().reverse();
-    var hiddenTransferredCount = 0;
-    var rows = [];
-
-    allDates.forEach(function (dateISO) {
-      var entry = findBufferEntryByDate(dateISO) || {
-        id: null,
-        date: dateISO,
-        items: [],
-        note: '',
-        transferStatus: 'pending',
-        transferredAt: ''
-      };
-      var hasContent = hasEntryContent(entry);
-      var isTransferred = hasContent && entry.transferStatus === 'transferred';
-
-      if (state.checkInBuffer.hideTransferred && isTransferred) {
-        hiddenTransferredCount += 1;
-        return;
-      }
-
-      rows.push({
-        date: dateISO,
-        entry: entry,
-        hasContent: hasContent,
-        isTransferred: isTransferred,
-        isToday: dateISO === getTodayISO(),
-        isBackfilled: rangeDates.indexOf(dateISO) === -1
-      });
-    });
-
-    return {
-      rows: rows,
-      hiddenTransferredCount: hiddenTransferredCount
-    };
-  }
-
-  function buildPendingTransferText(selectedDates) {
-    var filterSet =
-      Array.isArray(selectedDates) && selectedDates.length > 0
-        ? selectedDates.reduce(function (acc, d) {
-            acc[d] = true;
-            return acc;
-          }, {})
-        : null;
-
-    var pendingEntries = state.checkInBuffer.entries
+  function getPendingBufferEntries(upToTodayOnly) {
+    var today = getTodayISO();
+    return state.checkInBuffer.entries
       .filter(function (entry) {
         if (!hasEntryContent(entry)) return false;
-        if (entry.transferStatus === 'transferred') return false;
-        if (filterSet && !filterSet[entry.date]) return false;
+        if (upToTodayOnly && entry.date > today) return false;
         return true;
       })
       .slice()
       .sort(function (a, b) {
-        // Chronological order (oldest -> newest) for natural writing in a notebook
         return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
       });
+  }
 
-    if (pendingEntries.length === 0) {
-      return { ok: false, text: '', dayCount: 0, itemCount: 0 };
-    }
+  function getVisibleBufferEntries() {
+    var cutoff = getCutoffDateISO(state.checkInBuffer.rangeDays);
+    var allEntries = state.checkInBuffer.entries.slice();
+    var olderPendingCount = 0;
 
+    var visible = allEntries.filter(function (entry) {
+      if (entry.date >= cutoff) return true;
+      // Show backfilled or older entries too if they have content so nothing hides silently
+      if (hasEntryContent(entry)) {
+        olderPendingCount += 1;
+        return true;
+      }
+      return true;
+    });
+
+    return {
+      entries: sortBufferEntriesDesc(visible),
+      olderPendingCount: olderPendingCount,
+      pendingWithContentCount: state.checkInBuffer.entries.filter(hasEntryContent)
+        .length
+    };
+  }
+
+  function formatEntriesAsBulletText(entries) {
     var totalItems = 0;
-    var blocks = pendingEntries.map(function (entry) {
+    var blocks = entries.map(function (entry) {
       var lines = [formatISODisplayDate(entry.date)];
       entry.items.forEach(function (item) {
         var glyph = STATUS_GLYPH[item.status] || '•';
@@ -618,80 +571,196 @@
     });
 
     return {
-      ok: true,
       text: blocks.join('\n\n'),
-      dayCount: pendingEntries.length,
+      dayCount: entries.length,
       itemCount: totalItems
     };
   }
 
-  /* 4. Daily Paper-Sync (No forced next-day reset; persists transfer status) */
-  function isPaperTransferred() {
-    return state.paperSync.transferStatus === 'transferred';
+  function buildPendingTransferText() {
+    var pending = getPendingBufferEntries(false);
+    if (pending.length === 0) {
+      return { ok: false, text: '', dayCount: 0, itemCount: 0 };
+    }
+    var formatted = formatEntriesAsBulletText(pending);
+    return {
+      ok: true,
+      text: formatted.text,
+      dayCount: formatted.dayCount,
+      itemCount: formatted.itemCount
+    };
   }
 
-  function confirmPaperSync() {
-    if (getTodayTasks().length === 0) return { ok: false };
-    var now = new Date();
+  function confirmTransferAndClear() {
     var today = getTodayISO();
-    state.paperSync = {
-      date: today,
-      synced: true,
-      syncedAt: formatTimeHHMM(now),
-      transferStatus: 'transferred',
-      transferredAt: formatTimestamp(now)
+    var toTransfer = getPendingBufferEntries(true);
+    var hasEmptyUpToToday = state.checkInBuffer.entries.some(function (e) {
+      return e.date <= today;
+    });
+
+    if (toTransfer.length === 0 && !hasEmptyUpToToday) {
+      return { ok: false, dayCount: 0, itemCount: 0 };
+    }
+
+    var ts = formatTimestamp(new Date());
+    var formatted =
+      toTransfer.length > 0
+        ? formatEntriesAsBulletText(toTransfer)
+        : { text: '', dayCount: 0, itemCount: 0 };
+
+    if (formatted.text) {
+      state.checkInBuffer.history.unshift({
+        id: Storage.generateId('th'),
+        transferredAt: ts,
+        dayCount: formatted.dayCount,
+        itemCount: formatted.itemCount,
+        text: formatted.text
+      });
+      if (state.checkInBuffer.history.length > Storage.MAX_HISTORY) {
+        state.checkInBuffer.history = state.checkInBuffer.history.slice(
+          0,
+          Storage.MAX_HISTORY
+        );
+      }
+    }
+
+    state.checkInBuffer.lastTransferredAt = ts;
+    // Clear today and all earlier entries completely; preserve any future-dated entries if ever added
+    state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
+      function (entry) {
+        return entry.date > today;
+      }
+    );
+
+    persistAndNotify();
+    return {
+      ok: true,
+      transferredAt: ts,
+      dayCount: formatted.dayCount,
+      itemCount: formatted.itemCount
     };
+  }
+
+  /* 4. Points Redemption List (Shopping / Relax) */
+  function setPointRate(rateVal) {
+    var r = Number(rateVal);
+    if (!Number.isFinite(r) || r <= 0) return { ok: false };
+    state.stats.pointRate = Math.round(r * 100) / 100;
     persistAndNotify();
     return { ok: true };
   }
 
-  function resetPaperSync() {
-    state.paperSync = {
-      date: state.paperSync.date || '',
-      synced: false,
-      syncedAt: '',
-      transferStatus: 'pending',
-      transferredAt: ''
-    };
-    persistAndNotify();
-  }
+  function addRewardItem(payload) {
+    var title = (payload.title || '').trim();
+    if (!title) return { ok: false };
 
-  /* 5. Lightweight RPG & EXP */
-  function toggleRpgTaskDone(id) {
-    var task = state.weeklyPool.find(function (item) {
-      return item.id === id && item.isToday;
+    var category = payload.category === 'relax' ? 'relax' : 'shop';
+    var rawAmount = Number(payload.amount);
+    var amount =
+      Number.isFinite(rawAmount) && rawAmount >= 0
+        ? Math.round(rawAmount * 100) / 100
+        : 0;
+
+    state.rewardItems.push({
+      id: Storage.generateId('rw'),
+      category: category,
+      title: title.slice(0, 120),
+      amount: amount,
+      redeemed: false,
+      redeemedPoints: 0,
+      redeemedAt: '',
+      createdAt: Date.now()
     });
-    if (!task) return;
-
-    if (task.status !== 'done') {
-      task.status = 'done';
-      applyExpForDone(task);
-    } else {
-      task.status = 'todo';
-      revertExpForUndone(task);
-    }
-
-    syncTaskToTodayBuffer(task);
     persistAndNotify();
+    return { ok: true };
   }
 
-  function updateRewardText(text) {
-    state.rpg.rewardText = String(text || '').slice(0, 120);
-    Storage.save(state);
-  }
+  function updateRewardItemAmount(id, newAmountRaw) {
+    var item = state.rewardItems.find(function (r) {
+      return r.id === id;
+    });
+    if (!item) return { ok: false };
 
-  function claimReward() {
-    if (state.rpg.exp < state.rpg.maxExp) {
-      return { ok: false };
+    var rawAmount = Number(newAmountRaw);
+    if (!Number.isFinite(rawAmount) || rawAmount < 0) return { ok: false };
+
+    var prevAmount = item.amount;
+    var nextAmount = Math.round(rawAmount * 100) / 100;
+    if (prevAmount === nextAmount) return { ok: true, delta: 0 };
+
+    item.amount = nextAmount;
+    var deltaPoints = 0;
+
+    if (item.redeemed) {
+      var nextRequired = calcPointsFromAmount(nextAmount);
+      var diff = nextRequired - item.redeemedPoints;
+      if (diff !== 0) {
+        state.stats.points -= diff;
+        item.redeemedPoints = nextRequired;
+        deltaPoints = -diff;
+        addPointLog(
+          '調整金額：' + item.title + '（' + prevAmount + ' → ' + nextAmount + '）',
+          deltaPoints
+        );
+      }
     }
-    state.rpg.completedCycles += 1;
-    state.rpg.exp = 0;
+
     persistAndNotify();
     return {
       ok: true,
-      completedCycles: state.rpg.completedCycles,
-      rewardText: state.rpg.rewardText.trim()
+      delta: deltaPoints,
+      negativeBalance: state.stats.points < 0
     };
+  }
+
+  function toggleRedeemRewardItem(id) {
+    var item = state.rewardItems.find(function (r) {
+      return r.id === id;
+    });
+    if (!item) return { ok: false };
+
+    var catLabel = item.category === 'relax' ? '放鬆' : '購物';
+
+    if (!item.redeemed) {
+      var cost = calcPointsFromAmount(item.amount);
+      state.stats.points -= cost;
+      item.redeemed = true;
+      item.redeemedPoints = cost;
+      item.redeemedAt = getTodayISO();
+      if (cost > 0) {
+        addPointLog('兌換［' + catLabel + '］' + item.title, -cost);
+      }
+      persistAndNotify();
+      return {
+        ok: true,
+        redeemed: true,
+        cost: cost,
+        negativeBalance: state.stats.points < 0
+      };
+    }
+
+    var refund = item.redeemedPoints;
+    state.stats.points += refund;
+    item.redeemed = false;
+    item.redeemedPoints = 0;
+    item.redeemedAt = '';
+    if (refund > 0) {
+      addPointLog('取消兌換：' + item.title, refund);
+    }
+    persistAndNotify();
+    return {
+      ok: true,
+      redeemed: false,
+      refund: refund,
+      negativeBalance: state.stats.points < 0
+    };
+  }
+
+  function deleteRewardItem(id) {
+    state.rewardItems = state.rewardItems.filter(function (r) {
+      return r.id !== id;
+    });
+    persistAndNotify();
   }
 
   /* Backup Restore */
@@ -704,40 +773,36 @@
 
   global.PaperBujo = global.PaperBujo || {};
   global.PaperBujo.Store = {
-    MAX_DAILY_PICKS: MAX_DAILY_PICKS,
     getState: getState,
     subscribe: subscribe,
     getTodayISO: getTodayISO,
     formatDisplayDate: formatDisplayDate,
     formatISODisplayDate: formatISODisplayDate,
+    calcPointsFromAmount: calcPointsFromAmount,
+    getExpProgress: getExpProgress,
     addFutureItem: addFutureItem,
     updateFutureItem: updateFutureItem,
     deleteFutureItem: deleteFutureItem,
     addPoolTask: addPoolTask,
     cyclePoolStatus: cyclePoolStatus,
-    getTodayTasks: getTodayTasks,
-    toggleTodayPick: toggleTodayPick,
+    updatePoolTaskMeta: updatePoolTaskMeta,
     deletePoolTask: deletePoolTask,
     clearCompletedPoolTasks: clearCompletedPoolTasks,
-    clearTodaySelection: clearTodaySelection,
     setBufferRangeDays: setBufferRangeDays,
-    toggleHideTransferred: toggleHideTransferred,
-    backfillBufferDate: backfillBufferDate,
+    ensureBufferDate: ensureBufferDate,
     addBufferItem: addBufferItem,
-    importTodayCoreToBuffer: importTodayCoreToBuffer,
+    pullOpenTasksToTodayBuffer: pullOpenTasksToTodayBuffer,
     cycleBufferItemStatus: cycleBufferItemStatus,
     deleteBufferItem: deleteBufferItem,
     updateBufferNote: updateBufferNote,
-    markBufferDatesTransferred: markBufferDatesTransferred,
-    setBufferDateTransferStatus: setBufferDateTransferStatus,
-    getVisibleBufferRows: getVisibleBufferRows,
+    getVisibleBufferEntries: getVisibleBufferEntries,
     buildPendingTransferText: buildPendingTransferText,
-    isPaperTransferred: isPaperTransferred,
-    confirmPaperSync: confirmPaperSync,
-    resetPaperSync: resetPaperSync,
-    toggleRpgTaskDone: toggleRpgTaskDone,
-    updateRewardText: updateRewardText,
-    claimReward: claimReward,
+    confirmTransferAndClear: confirmTransferAndClear,
+    setPointRate: setPointRate,
+    addRewardItem: addRewardItem,
+    updateRewardItemAmount: updateRewardItemAmount,
+    toggleRedeemRewardItem: toggleRedeemRewardItem,
+    deleteRewardItem: deleteRewardItem,
     replaceState: replaceState
   };
 })(window);

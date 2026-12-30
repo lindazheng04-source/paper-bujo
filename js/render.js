@@ -12,7 +12,7 @@
     },
     done: {
       glyph: '×',
-      label: '已完成（點擊切換為移轉）',
+      label: '已完成（點擊切換為移轉並回退分數）',
       btnClass: 'bullet-btn--done',
       titleClass: 'is-done'
     },
@@ -33,16 +33,35 @@
       .replace(/'/g, '&#39;');
   }
 
-  function formatFutureDate(iso) {
+  function formatDotDate(iso) {
     return String(iso || '').replace(/-/g, '.');
   }
 
-  function renderHeaderDate() {
+  function renderHeader(state) {
     var display = Store.formatDisplayDate(new Date());
     var headerEl = document.getElementById('today-date');
-    var cardEl = document.getElementById('paper-card-date');
     if (headerEl) headerEl.textContent = display;
-    if (cardEl) cardEl.textContent = display;
+
+    var statusBar = document.getElementById('header-status-bar');
+    var expTrack = document.getElementById('header-exp-bar');
+    var expFill = document.getElementById('header-exp-fill');
+    var expValue = document.getElementById('header-exp-value');
+    var pointsValue = document.getElementById('header-points-value');
+    if (!statusBar || !expTrack || !expFill || !expValue || !pointsValue) return;
+
+    var progress = Store.getExpProgress();
+    var points = state.stats.points;
+    var pct = Math.round(progress.filledRatio * 100);
+
+    expFill.style.width = pct + '%';
+    expTrack.setAttribute('aria-valuenow', String(Math.max(0, progress.inCycle)));
+    expTrack.classList.toggle('is-negative', progress.isNegative);
+    expValue.textContent = String(progress.exp);
+    expValue.classList.toggle('is-negative', progress.isNegative);
+
+    pointsValue.textContent = points + ' pt';
+    pointsValue.classList.toggle('is-negative', points < 0);
+    statusBar.classList.toggle('is-negative', points < 0 || progress.isNegative);
   }
 
   function renderFutureLog(state, ui) {
@@ -105,7 +124,7 @@
           '<div class="future-row">' +
           '<span class="future-symbol" aria-hidden="true">○</span>' +
           '<span class="future-date">' +
-          escapeHtml(formatFutureDate(item.date)) +
+          escapeHtml(formatDotDate(item.date)) +
           '</span>' +
           '<div class="future-content">' +
           '<div class="future-title">' +
@@ -136,20 +155,21 @@
     if (!listEl || !countEl || !hintEl || !footerEl) return;
 
     var tasks = state.weeklyPool;
-    var todayCount = tasks.filter(function (t) {
-      return t.isToday;
+    var today = Store.getTodayISO();
+    var openCount = tasks.filter(function (t) {
+      return t.status === 'todo';
     }).length;
     var doneCount = tasks.filter(function (t) {
       return t.status === 'done';
     }).length;
 
-    countEl.textContent =
-      '今日已選 ' + todayCount + ' / ' + Store.MAX_DAILY_PICKS;
+    countEl.textContent = openCount + ' 件待辦';
     hintEl.textContent = ui.poolHint || '';
+    hintEl.classList.toggle('is-warn', Boolean(ui.poolHintIsWarn));
 
     if (tasks.length === 0) {
       listEl.innerHTML =
-        '<li class="empty-note">待辦池目前是空的，把這週要處理的雜事全部放進來吧。</li>';
+        '<li class="empty-note">待辦池目前是空的，把這週要處理的事放進來，有死線的可自動加減分。</li>';
       footerEl.hidden = true;
       footerEl.innerHTML = '';
       return;
@@ -159,7 +179,6 @@
       .map(function (task) {
         var meta = STATUS_META[task.status] || STATUS_META.todo;
         var isConfirming = ui.confirmDeleteId === 'pool:' + task.id;
-
         var deleteBtnHtml = isConfirming
           ? '<button type="button" class="btn btn--ghost btn--confirm-delete" data-action="confirm-delete-pool" data-id="' +
             escapeHtml(task.id) +
@@ -167,6 +186,49 @@
           : '<button type="button" class="btn btn--ghost btn--ghost-danger" data-action="ask-delete-pool" data-id="' +
             escapeHtml(task.id) +
             '">刪除</button>';
+
+        var pills = [];
+        if (task.deadline) {
+          pills.push(
+            '<span class="meta-pill">死線 ' +
+              escapeHtml(formatDotDate(task.deadline)) +
+              '</span>'
+          );
+
+          if (task.status === 'done') {
+            if (task.scoredDelta > 0) {
+              pills.push(
+                '<span class="meta-pill meta-pill--gain">如期 +' +
+                  task.scoredDelta +
+                  ' pt</span>'
+              );
+            } else if (task.scoredDelta < 0) {
+              pills.push(
+                '<span class="meta-pill meta-pill--overdue">逾期 ' +
+                  task.scoredDelta +
+                  ' pt</span>'
+              );
+            } else if (task.isOverdue) {
+              pills.push('<span class="meta-pill meta-pill--overdue">逾期</span>');
+            }
+          } else {
+            if (task.pointsValue > 0) {
+              pills.push(
+                '<span class="meta-pill">±' + task.pointsValue + ' pt</span>'
+              );
+            }
+            if (task.deadline < today) {
+              pills.push(
+                '<span class="meta-pill meta-pill--overdue">已逾期</span>'
+              );
+            }
+          }
+        }
+
+        var submetaHtml =
+          pills.length > 0
+            ? '<div class="pool-submeta">' + pills.join('') + '</div>'
+            : '';
 
         return (
           '<li class="entry-item">' +
@@ -183,22 +245,16 @@
           '">' +
           escapeHtml(meta.glyph) +
           '</button>' +
-          '<span class="pool-title ' +
+          '<div class="pool-text-col">' +
+          '<div class="pool-title ' +
           meta.titleClass +
           '">' +
           escapeHtml(task.title) +
-          '</span>' +
           '</div>' +
-          '<div class="pool-controls">' +
-          '<button type="button" class="pick-btn ' +
-          (task.isToday ? 'is-picked' : '') +
-          '" data-action="toggle-today" data-id="' +
-          escapeHtml(task.id) +
-          '" aria-pressed="' +
-          (task.isToday ? 'true' : 'false') +
-          '">' +
-          (task.isToday ? '已選入今日' : '選入今日') +
-          '</button>' +
+          submetaHtml +
+          '</div>' +
+          '</div>' +
+          '<div class="item-actions">' +
           deleteBtnHtml +
           '</div>' +
           '</div>' +
@@ -207,22 +263,11 @@
       })
       .join('');
 
-    var footerButtons = [];
-    if (todayCount > 0) {
-      footerButtons.push(
-        '<button type="button" class="btn btn--ghost" data-action="clear-today-picks">重設今日選取</button>'
-      );
-    }
     if (doneCount > 0) {
-      footerButtons.push(
+      footerEl.innerHTML =
         '<button type="button" class="btn btn--ghost" data-action="clear-completed-pool">清理已完成（' +
-          doneCount +
-          '）</button>'
-      );
-    }
-
-    if (footerButtons.length > 0) {
-      footerEl.innerHTML = footerButtons.join('');
+        doneCount +
+        '）</button>';
       footerEl.hidden = false;
     } else {
       footerEl.innerHTML = '';
@@ -230,96 +275,53 @@
     }
   }
 
-  function renderCheckInBuffer(state, ui) {
+  function renderTransferBuffer(state, ui) {
     var listEl = document.getElementById('buffer-list');
     var summaryEl = document.getElementById('buffer-summary');
-    var hiddenNoteEl = document.getElementById('buffer-hidden-note');
-    var hideCheckEl = document.getElementById('buffer-hide-transferred');
     var copyBtn = document.getElementById('buffer-copy-btn');
-    var markBtn = document.getElementById('buffer-mark-transferred-btn');
+    var transferBtn = document.getElementById('buffer-transfer-clear-btn');
     var feedbackEl = document.getElementById('buffer-feedback');
+    var historyDetails = document.getElementById('transfer-history-details');
+    var historySummary = document.getElementById('transfer-history-summary');
+    var historyList = document.getElementById('transfer-history-list');
     var rangeBtns = document.querySelectorAll('[data-buffer-range]');
 
     if (
       !listEl ||
       !summaryEl ||
-      !hiddenNoteEl ||
-      !hideCheckEl ||
       !copyBtn ||
-      !markBtn ||
-      !feedbackEl
+      !transferBtn ||
+      !feedbackEl ||
+      !historyDetails ||
+      !historySummary ||
+      !historyList
     ) {
       return;
     }
 
     var buffer = state.checkInBuffer;
+    var today = Store.getTodayISO();
+
     rangeBtns.forEach(function (btn) {
       var val = Number(btn.getAttribute('data-buffer-range'));
       btn.classList.toggle('is-active', val === buffer.rangeDays);
     });
-    hideCheckEl.checked = Boolean(buffer.hideTransferred);
 
-    var visible = Store.getVisibleBufferRows();
-    var pendingCount = state.checkInBuffer.entries.filter(function (entry) {
-      var hasContent =
-        entry.items.length > 0 || Boolean((entry.note || '').trim());
-      return hasContent && entry.transferStatus !== 'transferred';
-    }).length;
+    var visible = Store.getVisibleBufferEntries();
+    summaryEl.textContent = '待轉移 ' + visible.pendingWithContentCount + ' 天';
 
-    summaryEl.textContent = '待轉移 ' + pendingCount + ' 天';
-
-    var deselected = ui.deselectedBufferDates || {};
-    var selectedPendingDates = [];
-
-    if (visible.rows.length === 0) {
+    if (visible.entries.length === 0) {
+      var lastNote = buffer.lastTransferredAt
+        ? '（上次轉移：' + escapeHtml(buffer.lastTransferredAt) + '）'
+        : '';
       listEl.innerHTML =
-        '<li class="empty-note">目前所有紀錄皆已轉移並隱藏，可取消勾選「隱藏已轉移項目」查看歷史紀錄。</li>';
+        '<li class="empty-note empty-note--serene">目前沒有待轉移至紙本的紀錄，可以安心關掉螢幕，去享受紙筆與專注時光。' +
+        lastNote +
+        '</li>';
     } else {
-      var hasTodayTasks = Store.getTodayTasks().length > 0;
-      listEl.innerHTML = visible.rows
-        .map(function (row) {
-          var entry = row.entry;
-          var isPendingWithContent = row.hasContent && !row.isTransferred;
-          var isSelected = isPendingWithContent && !deselected[row.date];
-          if (isSelected) {
-            selectedPendingDates.push(row.date);
-          }
-
-          var badgeHtml;
-          if (!row.hasContent) {
-            badgeHtml =
-              '<span class="transfer-badge transfer-badge--empty">尚無紀錄</span>';
-          } else if (row.isTransferred) {
-            badgeHtml =
-              '<span class="transfer-badge transfer-badge--transferred">已轉移</span>';
-          } else {
-            badgeHtml =
-              '<span class="transfer-badge transfer-badge--pending">待轉移</span>';
-          }
-
-          var selectBoxHtml = isPendingWithContent
-            ? '<input type="checkbox" class="buffer-select-check" data-action="toggle-buffer-select" data-date="' +
-              escapeHtml(row.date) +
-              '"' +
-              (isSelected ? ' checked' : '') +
-              ' aria-label="選取 ' +
-              escapeHtml(row.date) +
-              ' 批次轉移">'
-            : '';
-
-          var rightActionHtml = '';
-          if (row.isTransferred) {
-            rightActionHtml =
-              '<button type="button" class="btn btn--ghost" data-action="set-buffer-pending" data-date="' +
-              escapeHtml(row.date) +
-              '">改回待轉移</button>';
-          } else if (row.isToday && hasTodayTasks) {
-            rightActionHtml =
-              '<button type="button" class="btn btn--ghost" data-action="import-today-to-buffer" data-date="' +
-              escapeHtml(row.date) +
-              '">帶入今日核心</button>';
-          }
-
+      listEl.innerHTML = visible.entries
+        .map(function (entry) {
+          var isToday = entry.date === today;
           var itemsHtml = '';
           if (entry.items.length > 0) {
             itemsHtml =
@@ -333,11 +335,11 @@
                     '<button type="button" class="bullet-btn ' +
                     meta.btnClass +
                     '" data-action="cycle-buffer-item" data-date="' +
-                    escapeHtml(row.date) +
+                    escapeHtml(entry.date) +
                     '" data-id="' +
                     escapeHtml(item.id) +
                     '" title="點擊切換符號（× / • / >）" aria-label="' +
-                    escapeHtml(item.title + '：切換狀態') +
+                    escapeHtml(item.title + '：切換符號') +
                     '">' +
                     escapeHtml(meta.glyph) +
                     '</button>' +
@@ -348,7 +350,7 @@
                     '</span>' +
                     '</div>' +
                     '<button type="button" class="btn btn--ghost" data-action="delete-buffer-item" data-date="' +
-                    escapeHtml(row.date) +
+                    escapeHtml(entry.date) +
                     '" data-id="' +
                     escapeHtml(item.id) +
                     '" aria-label="移除項目">移除</button>' +
@@ -360,39 +362,31 @@
           }
 
           return (
-            '<li class="buffer-day' +
-            (row.isTransferred ? ' is-transferred' : '') +
-            '">' +
+            '<li class="buffer-day">' +
             '<div class="buffer-day-header">' +
             '<div class="buffer-day-left">' +
-            selectBoxHtml +
             '<span class="buffer-date-label">' +
-            escapeHtml(Store.formatISODisplayDate(row.date)) +
+            escapeHtml(Store.formatISODisplayDate(entry.date)) +
             '</span>' +
-            (row.isToday
-              ? '<span class="buffer-today-mark">今日</span>'
-              : '') +
+            (isToday ? '<span class="buffer-today-mark">今日</span>' : '') +
             '</div>' +
-            '<div class="buffer-day-right">' +
-            rightActionHtml +
-            badgeHtml +
-            '</div>' +
+            '<span class="transfer-badge">待轉移</span>' +
             '</div>' +
             itemsHtml +
             '<form class="buffer-add-form" data-action="add-buffer-item" data-date="' +
-            escapeHtml(row.date) +
+            escapeHtml(entry.date) +
             '" autocomplete="off">' +
-            '<input class="buffer-inline-input" type="text" name="title" placeholder="補記已完成核心項目或待辦（Enter 加入）…" maxlength="140" aria-label="新增 ' +
-            escapeHtml(row.date) +
-            ' 打卡項目">' +
+            '<input class="buffer-inline-input" type="text" name="title" placeholder="補記項目（Enter 加入）…" maxlength="140" aria-label="新增 ' +
+            escapeHtml(entry.date) +
+            ' 項目">' +
             '<button type="submit" class="btn btn--ghost">加入</button>' +
             '</form>' +
             '<input class="buffer-note-input" type="text" data-action="buffer-note" data-date="' +
-            escapeHtml(row.date) +
+            escapeHtml(entry.date) +
             '" value="' +
             escapeHtml(entry.note || '') +
             '" placeholder="一句簡短備註…" maxlength="200" aria-label="' +
-            escapeHtml(row.date) +
+            escapeHtml(entry.date) +
             ' 簡短備註">' +
             '</li>'
           );
@@ -400,177 +394,218 @@
         .join('');
     }
 
-    if (visible.hiddenTransferredCount > 0) {
-      hiddenNoteEl.textContent =
-        '已隱藏 ' + visible.hiddenTransferredCount + ' 天已轉移紀錄。';
-      hiddenNoteEl.hidden = false;
-    } else {
-      hiddenNoteEl.textContent = '';
-      hiddenNoteEl.hidden = true;
-    }
+    var hasAnyEntries = buffer.entries.length > 0;
+    copyBtn.disabled = visible.pendingWithContentCount === 0;
+    transferBtn.disabled = !hasAnyEntries;
+    transferBtn.classList.toggle(
+      'btn--confirm-action',
+      Boolean(ui.confirmTransferClear && hasAnyEntries)
+    );
+    transferBtn.textContent =
+      ui.confirmTransferClear && hasAnyEntries
+        ? '再次點擊確認：標記轉移並清空列表'
+        : '確認已抄至紙上（一鍵轉移並清空）';
 
-    copyBtn.disabled = pendingCount === 0;
-    markBtn.disabled = selectedPendingDates.length === 0;
-    markBtn.textContent =
-      selectedPendingDates.length > 0
-        ? '標記所選為已轉移至紙本（' + selectedPendingDates.length + '）'
-        : '標記所選為已轉移至紙本';
     feedbackEl.textContent = ui.bufferFeedback || '';
-  }
 
-  function renderPaperSync(state) {
-    var listEl = document.getElementById('paper-sync-list');
-    var countEl = document.getElementById('sync-count');
-    var controlsEl = document.getElementById('sync-controls');
-    if (!listEl || !countEl || !controlsEl) return;
+    if (buffer.lastTransferredAt || buffer.history.length > 0) {
+      historyDetails.hidden = false;
+      var summaryParts = [];
+      if (buffer.lastTransferredAt) {
+        summaryParts.push('上次轉移：' + buffer.lastTransferredAt);
+      }
+      if (buffer.history.length > 0) {
+        summaryParts.push('純文字歷史（' + buffer.history.length + ' 筆）');
+      }
+      historySummary.textContent = summaryParts.join(' · ');
 
-    var todayTasks = Store.getTodayTasks();
-    var transferred = Store.isPaperTransferred();
-    var statusLabel =
-      todayTasks.length === 0 ? '' : transferred ? ' · 已轉移' : ' · 待轉移';
-    countEl.textContent = todayTasks.length + ' 件' + statusLabel;
-
-    if (todayTasks.length === 0) {
-      listEl.innerHTML =
-        '<li class="empty-note">從「本週待辦池」挑選 3～5 件核心任務，便會在此以子彈筆記格式呈現。</li>';
-      controlsEl.innerHTML =
-        '<button type="button" class="btn btn--primary btn--full" disabled>已抄到紙上，準備關螢幕</button>';
-      return;
-    }
-
-    listEl.innerHTML = todayTasks
-      .map(function (task) {
-        var meta = STATUS_META[task.status] || STATUS_META.todo;
-        var doneClass = task.status === 'done' ? ' is-done' : '';
-        return (
-          '<li class="paper-list-item' +
-          doneClass +
-          '">' +
-          '<span class="paper-bullet" aria-hidden="true">' +
-          escapeHtml(meta.glyph) +
-          '</span>' +
-          '<span class="paper-text">' +
-          escapeHtml(task.title) +
-          '</span>' +
-          '</li>'
-        );
-      })
-      .join('');
-
-    if (transferred) {
-      var timeNote = state.paperSync.transferredAt
-        ? '已於 ' + escapeHtml(state.paperSync.transferredAt) + ' 標記已轉移'
-        : '已標記為已轉移至紙本';
-      controlsEl.innerHTML =
-        '<div class="sync-confirmation" role="status">' +
-        '<div>今日任務已抄錄完成，可以安心關掉螢幕，去享受紙筆與專注時光。</div>' +
-        '<div class="sync-confirmation-meta">' +
-        '<span>' +
-        timeNote +
-        '</span>' +
-        '<button type="button" class="btn btn--ghost" data-action="reset-paper-sync">改回待轉移</button>' +
-        '</div>' +
-        '</div>';
+      if (buffer.history.length === 0) {
+        historyList.innerHTML =
+          '<p class="empty-note">尚無純文字轉移紀錄。</p>';
+      } else {
+        historyList.innerHTML = buffer.history
+          .map(function (rec) {
+            return (
+              '<div class="history-entry">' +
+              '<div class="history-entry-meta">' +
+              escapeHtml(rec.transferredAt) +
+              ' · ' +
+              rec.dayCount +
+              ' 天 / ' +
+              rec.itemCount +
+              ' 筆</div>' +
+              '<pre class="history-entry-text">' +
+              escapeHtml(rec.text) +
+              '</pre>' +
+              '</div>'
+            );
+          })
+          .join('');
+      }
     } else {
-      controlsEl.innerHTML =
-        '<button type="button" class="btn btn--primary btn--full" data-action="confirm-paper-sync">已抄到紙上，準備關螢幕</button>';
+      historyDetails.hidden = true;
     }
   }
 
-  function renderRpg(state, ui) {
-    var questListEl = document.getElementById('rpg-quest-list');
-    var expBarEl = document.getElementById('exp-bar');
-    var expCounterEl = document.getElementById('exp-counter');
-    var cyclesBadgeEl = document.getElementById('rpg-cycles-badge');
-    var historyEl = document.getElementById('reward-history-text');
-    var rewardInputEl = document.getElementById('reward-input');
-    var readyAreaEl = document.getElementById('reward-ready-area');
+  function renderRewardsAndLedger(state, ui) {
+    var rateInput = document.getElementById('point-rate-input');
+    var listEl = document.getElementById('reward-list');
     var feedbackEl = document.getElementById('reward-feedback');
+    var filterBtns = document.querySelectorAll('[data-reward-filter]');
+    var catBtns = document.querySelectorAll('[data-reward-cat]');
+    var amountInput = document.getElementById('reward-amount-input');
+    var previewPts = document.getElementById('reward-preview-pts');
+    var ledgerSummary = document.getElementById('ledger-summary');
+    var ledgerList = document.getElementById('point-ledger-list');
 
     if (
-      !questListEl ||
-      !expBarEl ||
-      !expCounterEl ||
-      !cyclesBadgeEl ||
-      !historyEl ||
-      !rewardInputEl ||
-      !readyAreaEl ||
-      !feedbackEl
+      !rateInput ||
+      !listEl ||
+      !feedbackEl ||
+      !amountInput ||
+      !previewPts ||
+      !ledgerSummary ||
+      !ledgerList
     ) {
       return;
     }
 
-    var todayTasks = Store.getTodayTasks();
-    var rpg = state.rpg;
-
-    cyclesBadgeEl.textContent = '累計達成 ' + rpg.completedCycles + ' 次';
-    historyEl.textContent = '歷史集滿：' + rpg.completedCycles + ' 次';
-    expCounterEl.textContent = rpg.exp + ' / ' + rpg.maxExp;
-
-    if (document.activeElement !== rewardInputEl) {
-      rewardInputEl.value = rpg.rewardText;
+    if (document.activeElement !== rateInput) {
+      rateInput.value = String(state.stats.pointRate);
     }
 
-    if (todayTasks.length === 0) {
-      questListEl.innerHTML =
-        '<li class="empty-note">尚未選出今日核心任務。選出後可於完成時來此打勾累積 EXP。</li>';
+    filterBtns.forEach(function (btn) {
+      btn.classList.toggle(
+        'is-active',
+        btn.getAttribute('data-reward-filter') === ui.rewardFilter
+      );
+    });
+
+    catBtns.forEach(function (btn) {
+      btn.classList.toggle(
+        'is-active',
+        btn.getAttribute('data-reward-cat') === ui.newRewardCategory
+      );
+    });
+
+    var previewVal = Store.calcPointsFromAmount(amountInput.value || 0);
+    previewPts.textContent = '= ' + previewVal + ' pt';
+
+    feedbackEl.textContent = ui.rewardFeedback || '';
+    feedbackEl.classList.toggle('is-warn', Boolean(ui.rewardFeedbackIsWarn));
+
+    var filtered = state.rewardItems.filter(function (item) {
+      if (ui.rewardFilter === 'all') return true;
+      return item.category === ui.rewardFilter;
+    });
+
+    if (filtered.length === 0) {
+      listEl.innerHTML =
+        '<li class="empty-note">尚無兌換項目，可先放入想買的小物或放鬆活動，並設定金額。</li>';
     } else {
-      questListEl.innerHTML = todayTasks
-        .map(function (task) {
-          var isDone = task.status === 'done';
-          var earnedThisCycle = task.creditedCycle !== null;
-          var tagText = earnedThisCycle
-            ? '已計入'
-            : isDone
-            ? '已完成'
-            : '+1 EXP';
-          var tagClass = earnedThisCycle ? ' is-earned' : '';
+      listEl.innerHTML = filtered
+        .map(function (item) {
+          var isRelax = item.category === 'relax';
+          var catText = isRelax ? '放鬆' : '購物';
+          var requiredPts = Store.calcPointsFromAmount(item.amount);
+          var ptsLabel = item.redeemed
+            ? '已扣 ' + item.redeemedPoints + ' pt'
+            : '需 ' + requiredPts + ' pt';
+
+          var isConfirming = ui.confirmDeleteId === 'reward:' + item.id;
+          var deleteBtnHtml = isConfirming
+            ? '<button type="button" class="btn btn--ghost btn--confirm-delete" data-action="confirm-delete-reward" data-id="' +
+              escapeHtml(item.id) +
+              '">確認刪除</button>'
+            : '<button type="button" class="btn btn--ghost btn--ghost-danger" data-action="ask-delete-reward" data-id="' +
+              escapeHtml(item.id) +
+              '">刪除</button>';
+
+          var redeemBtnHtml = item.redeemed
+            ? '<button type="button" class="btn btn--ghost" data-action="toggle-redeem-reward" data-id="' +
+              escapeHtml(item.id) +
+              '">取消兌換</button>'
+            : '<button type="button" class="btn btn--outline btn--compact" data-action="toggle-redeem-reward" data-id="' +
+              escapeHtml(item.id) +
+              '">兌換／使用</button>';
 
           return (
-            '<li class="rpg-quest-item' +
-            (isDone ? ' is-done' : '') +
+            '<li class="entry-item">' +
+            '<div class="reward-row">' +
+            '<div class="reward-row-top">' +
+            '<div class="reward-title-group">' +
+            '<span class="cat-pill' +
+            (isRelax ? ' cat-pill--relax' : '') +
             '">' +
-            '<button type="button" class="rpg-check-btn" data-action="toggle-rpg-done" data-id="' +
-            escapeHtml(task.id) +
-            '" aria-pressed="' +
-            (isDone ? 'true' : 'false') +
+            catText +
+            '</span>' +
+            '<span class="reward-title' +
+            (item.redeemed ? ' is-redeemed' : '') +
             '">' +
-            '<span class="rpg-box" aria-hidden="true">' +
-            (isDone ? '[×]' : '[ ]') +
+            escapeHtml(item.title) +
             '</span>' +
-            '<span class="rpg-quest-title">' +
-            escapeHtml(task.title) +
-            '</span>' +
-            '</button>' +
-            '<span class="rpg-exp-tag' +
-            tagClass +
+            '</div>' +
+            '<span class="reward-pts-badge' +
+            (item.redeemed ? ' is-redeemed' : '') +
             '">' +
-            tagText +
+            escapeHtml(ptsLabel) +
             '</span>' +
+            '</div>' +
+            '<div class="reward-row-bottom">' +
+            '<label class="reward-amount-editor">' +
+            '<span>金額</span>' +
+            '<input class="field-input field-input--amount" type="number" min="0" max="999999" step="1" data-action="edit-reward-amount" data-id="' +
+            escapeHtml(item.id) +
+            '" value="' +
+            escapeHtml(item.amount) +
+            '" aria-label="調整 ' +
+            escapeHtml(item.title) +
+            ' 金額">' +
+            '</label>' +
+            '<div class="reward-controls">' +
+            redeemBtnHtml +
+            deleteBtnHtml +
+            '</div>' +
+            '</div>' +
+            '</div>' +
             '</li>'
           );
         })
         .join('');
     }
 
-    var cellsHtml = '';
-    for (var i = 0; i < rpg.maxExp; i += 1) {
-      cellsHtml +=
-        '<div class="exp-cell' +
-        (i < rpg.exp ? ' is-filled' : '') +
-        '" aria-hidden="true"></div>';
-    }
-    expBarEl.innerHTML = cellsHtml;
-    expBarEl.setAttribute('aria-valuenow', String(rpg.exp));
+    var logs = state.pointLogs;
+    ledgerSummary.textContent = '近期積分收支紀錄（' + logs.length + ' 筆）';
 
-    readyAreaEl.hidden = rpg.exp < rpg.maxExp;
-
-    if (ui.rewardFeedback) {
-      feedbackEl.textContent = ui.rewardFeedback;
-      feedbackEl.hidden = false;
+    if (logs.length === 0) {
+      ledgerList.innerHTML =
+        '<li class="empty-note">尚無積分收支紀錄。完成含死線的待辦或兌換項目後將自動記帳。</li>';
     } else {
-      feedbackEl.textContent = '';
-      feedbackEl.hidden = true;
+      ledgerList.innerHTML = logs
+        .slice(0, 15)
+        .map(function (log) {
+          var isPos = log.delta > 0;
+          var sign = isPos ? '+' : '';
+          return (
+            '<li class="ledger-item">' +
+            '<div class="ledger-left">' +
+            '<span class="ledger-date">' +
+            escapeHtml(formatDotDate(log.date)) +
+            '</span>' +
+            '<span class="ledger-label">' +
+            escapeHtml(log.label) +
+            '</span>' +
+            '</div>' +
+            '<span class="ledger-delta ' +
+            (isPos ? 'ledger-delta--pos' : 'ledger-delta--neg') +
+            '">' +
+            sign +
+            log.delta +
+            ' pt</span>' +
+            '</li>'
+          );
+        })
+        .join('');
     }
   }
 
@@ -588,12 +623,11 @@
   }
 
   function renderAll(state, ui) {
-    renderHeaderDate();
+    renderHeader(state);
     renderFutureLog(state, ui);
     renderWeeklyPool(state, ui);
-    renderCheckInBuffer(state, ui);
-    renderPaperSync(state);
-    renderRpg(state, ui);
+    renderTransferBuffer(state, ui);
+    renderRewardsAndLedger(state, ui);
     renderBackupStatus(ui);
   }
 
