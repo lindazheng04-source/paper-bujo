@@ -6,9 +6,13 @@
   var Render = global.PaperBujo.Render;
 
   var uiState = {
+    settingsOpen: false,
+    settingsFeedback: '',
+    settingsFeedbackIsWarn: false,
     editingFutureId: null,
     confirmDeleteId: null,
     confirmTransferClear: false,
+    poolPointsTouched: false,
     poolHint: '',
     poolHintIsWarn: false,
     bufferFeedback: '',
@@ -20,6 +24,7 @@
     backupIsError: false
   };
 
+  var settingsTimer = null;
   var poolTimer = null;
   var bufferTimer = null;
   var rewardTimer = null;
@@ -27,6 +32,20 @@
 
   function render() {
     Render.renderAll(Store.getState(), uiState);
+  }
+
+  function setSettingsFeedback(message, isWarn) {
+    uiState.settingsFeedback = message;
+    uiState.settingsFeedbackIsWarn = Boolean(isWarn);
+    render();
+    if (settingsTimer) clearTimeout(settingsTimer);
+    if (message) {
+      settingsTimer = setTimeout(function () {
+        uiState.settingsFeedback = '';
+        uiState.settingsFeedbackIsWarn = false;
+        render();
+      }, 4000);
+    }
   }
 
   function setPoolHint(message, isWarn) {
@@ -114,6 +133,97 @@
     return Promise.resolve(fallbackCopyText(text));
   }
 
+  function initSettingsControls() {
+    var toggleBtn = document.getElementById('settings-toggle-btn');
+    var closeBtn = document.getElementById('settings-close-btn');
+    var defaultTaskPts = document.getElementById('setting-default-task-pts');
+    var checkInPts = document.getElementById('setting-checkin-pts');
+    var pointRate = document.getElementById('setting-point-rate');
+    var multEasy = document.getElementById('setting-mult-easy');
+    var multNormal = document.getElementById('setting-mult-normal');
+    var multHard = document.getElementById('setting-mult-hard');
+    var addCatForm = document.getElementById('setting-add-category-form');
+    var newCatInput = document.getElementById('setting-new-category-input');
+
+    toggleBtn.addEventListener('click', function () {
+      uiState.settingsOpen = !uiState.settingsOpen;
+      render();
+    });
+
+    closeBtn.addEventListener('click', function () {
+      uiState.settingsOpen = false;
+      render();
+    });
+
+    defaultTaskPts.addEventListener('change', function () {
+      uiState.poolPointsTouched = false;
+      Store.updateSettings({ defaultTaskPoints: defaultTaskPts.value });
+      setSettingsFeedback('已更新預設待辦分值。', false);
+    });
+
+    checkInPts.addEventListener('change', function () {
+      Store.updateSettings({ checkInPoints: checkInPts.value });
+      var val = Store.getState().settings.checkInPoints;
+      setSettingsFeedback(
+        val === 0
+          ? '已關閉打卡給分。'
+          : '已更新打卡暫存分值為 +' + val + ' pt。',
+        false
+      );
+    });
+
+    pointRate.addEventListener('change', function () {
+      Store.updateSettings({ pointRate: pointRate.value });
+      setSettingsFeedback(
+        '已更新兌換比例：1 金額 = ' + Store.getState().settings.pointRate + ' pt。',
+        false
+      );
+    });
+
+    document.querySelectorAll('[data-setting-overdue]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        Store.updateSettings({
+          overduePenaltyMode: btn.getAttribute('data-setting-overdue')
+        });
+      });
+    });
+
+    document
+      .querySelectorAll('[data-setting-difficulty]')
+      .forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          Store.updateSettings({
+            difficulty: btn.getAttribute('data-setting-difficulty')
+          });
+        });
+      });
+
+    [
+      { el: multEasy, key: 'easy' },
+      { el: multNormal, key: 'normal' },
+      { el: multHard, key: 'hard' }
+    ].forEach(function (pair) {
+      pair.el.addEventListener('change', function () {
+        Store.updateSettings({
+          multiplierKey: pair.key,
+          multiplierValue: pair.el.value
+        });
+      });
+    });
+
+    addCatForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var res = Store.addRewardCategory(newCatInput.value);
+      if (res.ok) {
+        newCatInput.value = '';
+        setSettingsFeedback('已新增分類「' + res.category.name + '」。', false);
+        newCatInput.focus();
+      } else if (res.error) {
+        setSettingsFeedback(res.error, true);
+      }
+    });
+  }
+
   function initFutureForm() {
     var form = document.getElementById('future-form');
     var dateInput = document.getElementById('future-date-input');
@@ -164,6 +274,10 @@
     var deadlineInput = document.getElementById('pool-deadline-input');
     var pointsInput = document.getElementById('pool-points-input');
 
+    pointsInput.addEventListener('input', function () {
+      uiState.poolPointsTouched = true;
+    });
+
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       var result = Store.addPoolTask({
@@ -174,6 +288,8 @@
       if (result.ok) {
         titleInput.value = '';
         deadlineInput.value = '';
+        uiState.poolPointsTouched = false;
+        pointsInput.value = String(Store.getState().settings.defaultTaskPoints);
         uiState.confirmDeleteId = null;
         titleInput.focus();
       }
@@ -273,7 +389,7 @@
                 res.dayCount +
                 ' 天（共 ' +
                 res.itemCount +
-                ' 筆）標記為已轉移並清空，可安心關掉螢幕。'
+                ' 筆）轉移並清空，已獲得的 EXP、等級與積分均完整保留。'
             : '已清空暫存列表，可安心關掉螢幕。'
         );
       }
@@ -282,23 +398,26 @@
 
   function initRewardControls() {
     var rateInput = document.getElementById('point-rate-input');
+    var catSelect = document.getElementById('reward-category-select');
     var form = document.getElementById('reward-form');
     var titleInput = document.getElementById('reward-title-input');
     var amountInput = document.getElementById('reward-amount-input');
     var previewPts = document.getElementById('reward-preview-pts');
-    var filterBtns = document.querySelectorAll('[data-reward-filter]');
-    var catBtns = document.querySelectorAll('[data-reward-cat]');
 
     rateInput.addEventListener('change', function () {
       var res = Store.setPointRate(rateInput.value);
       if (!res.ok) {
-        rateInput.value = String(Store.getState().stats.pointRate);
+        rateInput.value = String(Store.getState().settings.pointRate);
       } else {
         setRewardFeedback(
-          '已更新換算比例：1 金額 = ' + Store.getState().stats.pointRate + ' pt',
+          '已更新換算比例：1 金額 = ' + Store.getState().settings.pointRate + ' pt',
           false
         );
       }
+    });
+
+    catSelect.addEventListener('change', function () {
+      uiState.newRewardCategory = catSelect.value;
     });
 
     amountInput.addEventListener('input', function () {
@@ -306,24 +425,10 @@
         '= ' + Store.calcPointsFromAmount(amountInput.value || 0) + ' pt';
     });
 
-    filterBtns.forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        uiState.rewardFilter = btn.getAttribute('data-reward-filter');
-        render();
-      });
-    });
-
-    catBtns.forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        uiState.newRewardCategory = btn.getAttribute('data-reward-cat');
-        render();
-      });
-    });
-
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       var res = Store.addRewardItem({
-        category: uiState.newRewardCategory,
+        category: catSelect.value || uiState.newRewardCategory,
         title: titleInput.value,
         amount: amountInput.value
       });
@@ -364,6 +469,7 @@
         uiState.editingFutureId = null;
         uiState.confirmDeleteId = null;
         uiState.confirmTransferClear = false;
+        uiState.poolPointsTouched = false;
         Store.replaceState(result.state);
         setBackupMessage('已成功匯入 JSON 備份資料', false);
       });
@@ -399,7 +505,9 @@
         action !== 'ask-delete-pool' &&
         action !== 'confirm-delete-pool' &&
         action !== 'ask-delete-reward' &&
-        action !== 'confirm-delete-reward'
+        action !== 'confirm-delete-reward' &&
+        action !== 'ask-delete-category' &&
+        action !== 'confirm-delete-category'
       ) {
         uiState.confirmDeleteId = null;
       }
@@ -450,12 +558,25 @@
           Store.clearCompletedPoolTasks();
           break;
 
-        case 'cycle-buffer-item':
-          Store.cycleBufferItemStatus(dateISO, id);
+        case 'cycle-buffer-item': {
+          var bufRes = Store.cycleBufferItemStatus(dateISO, id);
+          if (bufRes.ok && bufRes.message) {
+            setBufferFeedback(bufRes.message);
+          }
           break;
+        }
 
-        case 'delete-buffer-item':
-          Store.deleteBufferItem(dateISO, id);
+        case 'delete-buffer-item': {
+          var delRes = Store.deleteBufferItem(dateISO, id);
+          if (delRes.ok && delRes.message) {
+            setBufferFeedback(delRes.message);
+          }
+          break;
+        }
+
+        case 'filter-reward-cat':
+          uiState.rewardFilter = target.getAttribute('data-cat') || 'all';
+          render();
           break;
 
         case 'toggle-redeem-reward': {
@@ -487,6 +608,22 @@
           Store.deleteRewardItem(id);
           break;
 
+        case 'ask-delete-category':
+          uiState.confirmDeleteId = 'cat:' + id;
+          render();
+          break;
+
+        case 'confirm-delete-category': {
+          uiState.confirmDeleteId = null;
+          var delCatRes = Store.deleteRewardCategory(id);
+          if (delCatRes.ok) {
+            setSettingsFeedback('已刪除分類，原屬項目已移至預設分類。', false);
+          } else if (delCatRes.error) {
+            setSettingsFeedback(delCatRes.error, true);
+          }
+          break;
+        }
+
         default:
           break;
       }
@@ -495,8 +632,10 @@
     document.addEventListener('change', function (event) {
       var target = event.target;
       if (!target || !target.getAttribute) return;
-      if (target.getAttribute('data-action') === 'edit-reward-amount') {
-        var id = target.getAttribute('data-id');
+      var action = target.getAttribute('data-action');
+      var id = target.getAttribute('data-id');
+
+      if (action === 'edit-reward-amount') {
         var res = Store.updateRewardItemAmount(id, target.value);
         if (res.ok && res.delta !== 0) {
           var sign = res.delta > 0 ? '+' : '';
@@ -506,6 +645,14 @@
           }
           setRewardFeedback(msg, res.negativeBalance || res.delta < 0);
         } else {
+          render();
+        }
+      } else if (action === 'rename-category') {
+        var renameRes = Store.renameRewardCategory(id, target.value);
+        if (renameRes.ok) {
+          setSettingsFeedback('已更新分類名稱。', false);
+        } else if (renameRes.error) {
+          setSettingsFeedback(renameRes.error, true);
           render();
         }
       }
@@ -533,16 +680,19 @@
     );
 
     document.addEventListener('keydown', function (event) {
-      if (
-        event.key === 'Escape' &&
-        (uiState.editingFutureId ||
+      if (event.key === 'Escape') {
+        if (
+          uiState.editingFutureId ||
           uiState.confirmDeleteId ||
-          uiState.confirmTransferClear)
-      ) {
-        uiState.editingFutureId = null;
-        uiState.confirmDeleteId = null;
-        uiState.confirmTransferClear = false;
-        render();
+          uiState.confirmTransferClear ||
+          uiState.settingsOpen
+        ) {
+          uiState.editingFutureId = null;
+          uiState.confirmDeleteId = null;
+          uiState.confirmTransferClear = false;
+          uiState.settingsOpen = false;
+          render();
+        }
       }
     });
 
@@ -587,6 +737,9 @@
         var addRes = Store.addBufferItem(dateISO, titleInput.value, 'done');
         if (addRes.ok) {
           titleInput.value = '';
+          if (addRes.message) {
+            setBufferFeedback(addRes.message);
+          }
         }
       }
     });
@@ -603,6 +756,7 @@
 
   function init() {
     Store.subscribe(render);
+    initSettingsControls();
     initFutureForm();
     initPoolForm();
     initTransferControls();

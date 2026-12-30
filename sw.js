@@ -1,4 +1,4 @@
-var CACHE_NAME = 'paper-bujo-v3';
+var CACHE_NAME = 'paper-bujo-v4';
 var ASSETS = [
   './',
   './index.html',

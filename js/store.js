@@ -5,7 +5,6 @@
   var WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
   var DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
   var FULL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-  var EXP_CYCLE = 50;
   var STATUS_GLYPH = {
     todo: '•',
     done: '×',
@@ -110,6 +109,110 @@
     return Storage.getLocalDateISO(cutoff);
   }
 
+  /* Dynamic Level & EXP Engine */
+  function getLevelMeta() {
+    var scoredTasks = state.weeklyPool
+      .filter(function (t) {
+        return Number(t.pointsValue) > 0;
+      })
+      .slice()
+      .sort(function (a, b) {
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      })
+      .slice(0, 10);
+
+    var sampleCount = scoredTasks.length;
+    var avgTaskPoints;
+    var usedFallback = false;
+
+    if (sampleCount > 0) {
+      var sum = scoredTasks.reduce(function (acc, t) {
+        return acc + Number(t.pointsValue);
+      }, 0);
+      avgTaskPoints = sum / sampleCount;
+    } else {
+      usedFallback = true;
+      avgTaskPoints =
+        state.settings.defaultTaskPoints > 0
+          ? state.settings.defaultTaskPoints
+          : Storage.DEFAULT_TASK_POINTS;
+    }
+
+    var diff = state.settings.difficulty || 'normal';
+    var multMap = state.settings.difficultyMultipliers || {
+      easy: 3,
+      normal: 5,
+      hard: 8
+    };
+    var multiplier = Number(multMap[diff]) || 5;
+    var expNeeded = Math.max(1, Math.round(avgTaskPoints * multiplier));
+    var avgDisplay = Math.round(avgTaskPoints * 10) / 10;
+
+    return {
+      sampleCount: sampleCount,
+      usedFallback: usedFallback,
+      avgTaskPoints: avgTaskPoints,
+      avgDisplay: avgDisplay,
+      difficulty: diff,
+      multiplier: multiplier,
+      expNeeded: expNeeded
+    };
+  }
+
+  function normalizeLevelExp() {
+    var meta = getLevelMeta();
+    var threshold = meta.expNeeded;
+
+    if (!Number.isFinite(state.stats.level) || state.stats.level < 1) {
+      state.stats.level = 1;
+    }
+    if (!Number.isFinite(state.stats.exp)) {
+      state.stats.exp = 0;
+    }
+
+    while (state.stats.exp >= threshold) {
+      state.stats.exp -= threshold;
+      state.stats.level += 1;
+    }
+
+    while (state.stats.exp < 0) {
+      if (state.stats.level > 1) {
+        state.stats.level -= 1;
+        state.stats.exp += threshold;
+      } else {
+        state.stats.exp = 0;
+        break;
+      }
+    }
+  }
+
+  function applyExpDelta(delta) {
+    if (!delta || !Number.isFinite(delta)) return;
+    state.stats.exp += Math.round(delta);
+    normalizeLevelExp();
+  }
+
+  function getExpProgress() {
+    normalizeLevelExp();
+    var meta = getLevelMeta();
+    var current = Math.max(0, state.stats.exp);
+    var needed = meta.expNeeded;
+    var ratio = Math.min(1, current / needed);
+    var percent = Math.min(100, Math.round(ratio * 100));
+
+    return {
+      level: state.stats.level,
+      exp: current,
+      expNeeded: needed,
+      ratio: ratio,
+      percent: percent,
+      meta: meta
+    };
+  }
+
+  // Ensure loaded stats stay normalized to current dynamic threshold
+  normalizeLevelExp();
+
   function addPointLog(label, delta) {
     if (!delta || delta === 0) return;
     state.pointLogs.unshift({
@@ -125,32 +228,131 @@
 
   function calcPointsFromAmount(amount, rate) {
     var a = Number(amount);
-    var r = Number(rate !== undefined ? rate : state.stats.pointRate);
+    var r = Number(rate !== undefined ? rate : state.settings.pointRate);
     if (!Number.isFinite(a) || a < 0) return 0;
     if (!Number.isFinite(r) || r <= 0) r = 1;
     return Math.max(0, Math.round(a * r));
   }
 
-  function getExpProgress() {
-    var exp = state.stats.exp;
-    if (exp < 0) {
-      return {
-        exp: exp,
-        cycle: EXP_CYCLE,
-        filledRatio: 0,
-        inCycle: exp,
-        isNegative: true
-      };
+  function getCategoryName(categoryId) {
+    var found = state.settings.rewardCategories.find(function (c) {
+      return c.id === categoryId;
+    });
+    return found ? found.name : '未分類';
+  }
+
+  /* Settings Mutations */
+  function updateSettings(partial) {
+    if (!partial || typeof partial !== 'object') return { ok: false };
+
+    if (partial.defaultTaskPoints !== undefined) {
+      var dtp = Number(partial.defaultTaskPoints);
+      if (Number.isFinite(dtp) && dtp >= 0) {
+        state.settings.defaultTaskPoints = Math.min(9999, Math.round(dtp));
+      }
     }
-    var remainder = exp % EXP_CYCLE;
-    var inCycle = exp > 0 && remainder === 0 ? EXP_CYCLE : remainder;
-    return {
-      exp: exp,
-      cycle: EXP_CYCLE,
-      filledRatio: Math.min(1, inCycle / EXP_CYCLE),
-      inCycle: inCycle,
-      isNegative: false
+
+    if (
+      partial.overduePenaltyMode === 'full' ||
+      partial.overduePenaltyMode === 'half' ||
+      partial.overduePenaltyMode === 'none'
+    ) {
+      state.settings.overduePenaltyMode = partial.overduePenaltyMode;
+    }
+
+    if (partial.checkInPoints !== undefined) {
+      var cp = Number(partial.checkInPoints);
+      if (Number.isFinite(cp) && cp >= 0) {
+        state.settings.checkInPoints = Math.min(9999, Math.round(cp));
+      }
+    }
+
+    if (
+      partial.difficulty === 'easy' ||
+      partial.difficulty === 'normal' ||
+      partial.difficulty === 'hard'
+    ) {
+      state.settings.difficulty = partial.difficulty;
+    }
+
+    if (partial.multiplierKey && partial.multiplierValue !== undefined) {
+      var mk = partial.multiplierKey;
+      var mv = Number(partial.multiplierValue);
+      if (
+        (mk === 'easy' || mk === 'normal' || mk === 'hard') &&
+        Number.isFinite(mv) &&
+        mv >= 1
+      ) {
+        state.settings.difficultyMultipliers[mk] = Math.min(
+          50,
+          Math.round(mv * 10) / 10
+        );
+      }
+    }
+
+    if (partial.pointRate !== undefined) {
+      var pr = Number(partial.pointRate);
+      if (Number.isFinite(pr) && pr > 0) {
+        var roundedRate = Math.round(pr * 100) / 100;
+        state.settings.pointRate = roundedRate;
+        state.stats.pointRate = roundedRate;
+      }
+    }
+
+    normalizeLevelExp();
+    persistAndNotify();
+    return { ok: true };
+  }
+
+  function addRewardCategory(name) {
+    var clean = String(name || '').trim().slice(0, 40);
+    if (!clean) return { ok: false, error: '請輸入分類名稱。' };
+    var duplicate = state.settings.rewardCategories.some(function (c) {
+      return c.name === clean;
+    });
+    if (duplicate) return { ok: false, error: '已存在相同名稱的分類。' };
+
+    var created = {
+      id: Storage.generateId('cat'),
+      name: clean
     };
+    state.settings.rewardCategories.push(created);
+    persistAndNotify();
+    return { ok: true, category: created };
+  }
+
+  function renameRewardCategory(id, newName) {
+    var clean = String(newName || '').trim().slice(0, 40);
+    if (!clean) return { ok: false, error: '分類名稱不可為空。' };
+    var target = state.settings.rewardCategories.find(function (c) {
+      return c.id === id;
+    });
+    if (!target) return { ok: false };
+
+    target.name = clean;
+    persistAndNotify();
+    return { ok: true };
+  }
+
+  function deleteRewardCategory(id) {
+    if (state.settings.rewardCategories.length <= 1) {
+      return { ok: false, error: '至少須保留 1 個兌換分類。' };
+    }
+    var remaining = state.settings.rewardCategories.filter(function (c) {
+      return c.id !== id;
+    });
+    if (remaining.length === state.settings.rewardCategories.length) {
+      return { ok: false };
+    }
+    var fallbackId = remaining[0].id;
+    state.settings.rewardCategories = remaining;
+    state.rewardItems.forEach(function (item) {
+      if (item.category === id) {
+        item.category = fallbackId;
+      }
+    });
+    persistAndNotify();
+    return { ok: true, fallbackId: fallbackId };
   }
 
   /* 1. Future Log */
@@ -260,10 +462,18 @@
         id: Storage.generateId('cbi'),
         sourceTaskId: task.id,
         title: task.title,
-        status: task.status
+        status: task.status,
+        scoredDelta: 0
       });
     }
     entry.transferStatus = 'pending';
+  }
+
+  function calcOverduePenalty(pointsValue) {
+    var mode = state.settings.overduePenaltyMode;
+    if (mode === 'none' || pointsValue <= 0) return 0;
+    if (mode === 'half') return -Math.round(pointsValue / 2);
+    return -pointsValue;
   }
 
   /* 2. Weekly Pool (Deadline EXP & Points Scoring) */
@@ -280,7 +490,7 @@
     var pointsValue =
       Number.isFinite(rawPts) && rawPts >= 0
         ? Math.min(9999, Math.round(rawPts))
-        : Storage.DEFAULT_TASK_POINTS;
+        : state.settings.defaultTaskPoints;
 
     state.weeklyPool.push({
       id: Storage.generateId('wp'),
@@ -293,6 +503,7 @@
       isOverdue: false,
       createdAt: Date.now()
     });
+    normalizeLevelExp();
     persistAndNotify();
     return { ok: true };
   }
@@ -314,20 +525,33 @@
       if (task.deadline && task.pointsValue > 0 && task.scoredDelta === 0) {
         if (today <= task.deadline) {
           var gain = task.pointsValue;
-          state.stats.exp += gain;
+          applyExpDelta(gain);
           state.stats.points += gain;
           task.scoredDelta = gain;
           task.isOverdue = false;
           addPointLog('如期完成：' + task.title, gain);
-          scoreFeedback = '如期完成「' + task.title + '」：+' + gain + ' EXP / +' + gain + ' pt';
+          scoreFeedback =
+            '如期完成「' + task.title + '」：+' + gain + ' EXP / +' + gain + ' pt';
         } else {
-          var penalty = -task.pointsValue;
-          state.stats.exp += penalty;
-          state.stats.points += penalty;
-          task.scoredDelta = penalty;
+          var penalty = calcOverduePenalty(task.pointsValue);
           task.isOverdue = true;
-          addPointLog('逾期完成：' + task.title, penalty);
-          scoreFeedback = '逾期完成「' + task.title + '」：' + penalty + ' EXP / ' + penalty + ' pt';
+          if (penalty !== 0) {
+            applyExpDelta(penalty);
+            state.stats.points += penalty;
+            task.scoredDelta = penalty;
+            addPointLog('逾期完成：' + task.title, penalty);
+            scoreFeedback =
+              '逾期完成「' +
+              task.title +
+              '」：' +
+              penalty +
+              ' EXP / ' +
+              penalty +
+              ' pt';
+          } else {
+            task.scoredDelta = 0;
+            scoreFeedback = '逾期完成「' + task.title + '」（已設定逾期不倒扣）';
+          }
         }
       } else {
         task.isOverdue = Boolean(task.deadline && today > task.deadline);
@@ -338,7 +562,7 @@
       task.status = 'migrated';
       if (task.scoredDelta !== 0) {
         var revert = -task.scoredDelta;
-        state.stats.exp += revert;
+        applyExpDelta(revert);
         state.stats.points += revert;
         addPointLog('撤銷完成：' + task.title, revert);
         scoreFeedback =
@@ -361,30 +585,11 @@
     return { ok: true, message: scoreFeedback };
   }
 
-  function updatePoolTaskMeta(id, updates) {
-    var task = state.weeklyPool.find(function (item) {
-      return item.id === id;
-    });
-    if (!task) return { ok: false };
-
-    if (updates.deadline !== undefined) {
-      var d = Storage.normalizeDateInput(updates.deadline);
-      task.deadline = FULL_DATE_PATTERN.test(d) ? d : '';
-    }
-    if (updates.pointsValue !== undefined) {
-      var rawPts = Number(updates.pointsValue);
-      if (Number.isFinite(rawPts) && rawPts >= 0) {
-        task.pointsValue = Math.min(9999, Math.round(rawPts));
-      }
-    }
-    persistAndNotify();
-    return { ok: true };
-  }
-
   function deletePoolTask(id) {
     state.weeklyPool = state.weeklyPool.filter(function (item) {
       return item.id !== id;
     });
+    normalizeLevelExp();
     persistAndNotify();
   }
 
@@ -392,10 +597,11 @@
     state.weeklyPool = state.weeklyPool.filter(function (item) {
       return item.status !== 'done';
     });
+    normalizeLevelExp();
     persistAndNotify();
   }
 
-  /* 3. Single Unified Transfer Buffer */
+  /* 3. Single Unified Transfer Buffer + Check-in Points */
   function setBufferRangeDays(days) {
     state.checkInBuffer.rangeDays = days === 7 ? 7 : 3;
     persistAndNotify();
@@ -412,6 +618,20 @@
     return { ok: true, date: cleanDate, existed: existed };
   }
 
+  function canAwardBufferItem(item) {
+    if (state.settings.checkInPoints <= 0) return false;
+    if (item.scoredDelta !== 0) return false;
+    if (item.sourceTaskId) {
+      var linked = state.weeklyPool.find(function (t) {
+        return t.id === item.sourceTaskId;
+      });
+      if (linked && linked.scoredDelta !== 0) {
+        return false; // Already scored by Weekly Pool deadline rule
+      }
+    }
+    return true;
+  }
+
   function addBufferItem(dateISO, title, status) {
     var cleanTitle = (title || '').trim();
     if (!cleanTitle) return { ok: false };
@@ -421,15 +641,28 @@
 
     var safeStatus =
       status === 'todo' || status === 'migrated' ? status : 'done';
-    entry.items.push({
+    var newItem = {
       id: Storage.generateId('cbi'),
       sourceTaskId: null,
       title: cleanTitle.slice(0, 140),
-      status: safeStatus
-    });
+      status: safeStatus,
+      scoredDelta: 0
+    };
+
+    var scoreMessage = '';
+    if (safeStatus === 'done' && canAwardBufferItem(newItem)) {
+      var gain = state.settings.checkInPoints;
+      applyExpDelta(gain);
+      state.stats.points += gain;
+      newItem.scoredDelta = gain;
+      addPointLog('打卡完成（' + dateISO + '）：' + newItem.title, gain);
+      scoreMessage = '打卡完成「' + newItem.title + '」：+' + gain + ' EXP / +' + gain + ' pt';
+    }
+
+    entry.items.push(newItem);
     entry.transferStatus = 'pending';
     persistAndNotify();
-    return { ok: true };
+    return { ok: true, message: scoreMessage };
   }
 
   function pullOpenTasksToTodayBuffer() {
@@ -456,7 +689,8 @@
           id: Storage.generateId('cbi'),
           sourceTaskId: task.id,
           title: task.title,
-          status: task.status
+          status: task.status,
+          scoredDelta: 0
         });
         added += 1;
       }
@@ -471,30 +705,62 @@
 
   function cycleBufferItemStatus(dateISO, itemId) {
     var entry = findBufferEntryByDate(dateISO);
-    if (!entry) return;
+    if (!entry) return { ok: false };
     var item = entry.items.find(function (i) {
       return i.id === itemId;
     });
-    if (!item) return;
+    if (!item) return { ok: false };
 
-    if (item.status === 'done') {
+    var prevStatus = item.status;
+    var message = '';
+
+    if (prevStatus === 'done') {
       item.status = 'todo';
-    } else if (item.status === 'todo') {
+      if (item.scoredDelta !== 0) {
+        var revert = -item.scoredDelta;
+        applyExpDelta(revert);
+        state.stats.points += revert;
+        addPointLog('撤銷打卡（' + dateISO + '）：' + item.title, revert);
+        message = '已取消打卡並回退 ' + revert + ' pt';
+        item.scoredDelta = 0;
+      }
+    } else if (prevStatus === 'todo') {
       item.status = 'migrated';
     } else {
       item.status = 'done';
+      if (canAwardBufferItem(item)) {
+        var gain = state.settings.checkInPoints;
+        applyExpDelta(gain);
+        state.stats.points += gain;
+        item.scoredDelta = gain;
+        addPointLog('打卡完成（' + dateISO + '）：' + item.title, gain);
+        message = '打卡完成：+' + gain + ' EXP / +' + gain + ' pt';
+      }
     }
 
     persistAndNotify();
+    return { ok: true, message: message };
   }
 
   function deleteBufferItem(dateISO, itemId) {
     var entry = findBufferEntryByDate(dateISO);
-    if (!entry) return;
+    if (!entry) return { ok: false };
+    var target = entry.items.find(function (i) {
+      return i.id === itemId;
+    });
+    var message = '';
+
+    if (target && target.scoredDelta !== 0) {
+      var revert = -target.scoredDelta;
+      applyExpDelta(revert);
+      state.stats.points += revert;
+      addPointLog('移除打卡（' + dateISO + '）：' + target.title, revert);
+      message = '已移除項目並回退 ' + revert + ' pt';
+    }
+
     entry.items = entry.items.filter(function (i) {
       return i.id !== itemId;
     });
-    // Clean up completely empty date card if note is also empty
     if (!hasEntryContent(entry)) {
       state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
         function (e) {
@@ -503,6 +769,7 @@
       );
     }
     persistAndNotify();
+    return { ok: true, message: message };
   }
 
   function updateBufferNote(dateISO, noteText) {
@@ -538,10 +805,8 @@
 
     var visible = allEntries.filter(function (entry) {
       if (entry.date >= cutoff) return true;
-      // Show backfilled or older entries too if they have content so nothing hides silently
       if (hasEntryContent(entry)) {
         olderPendingCount += 1;
-        return true;
       }
       return true;
     });
@@ -591,6 +856,7 @@
     };
   }
 
+  // Strictly clears only buffer entries — NEVER resets earned EXP, Level, or Points!
   function confirmTransferAndClear() {
     var today = getTodayISO();
     var toTransfer = getPendingBufferEntries(true);
@@ -625,7 +891,6 @@
     }
 
     state.checkInBuffer.lastTransferredAt = ts;
-    // Clear today and all earlier entries completely; preserve any future-dated entries if ever added
     state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
       function (entry) {
         return entry.date > today;
@@ -641,20 +906,21 @@
     };
   }
 
-  /* 4. Points Redemption List (Shopping / Relax) */
+  /* 4. Points Redemption List (Custom Categories) */
   function setPointRate(rateVal) {
-    var r = Number(rateVal);
-    if (!Number.isFinite(r) || r <= 0) return { ok: false };
-    state.stats.pointRate = Math.round(r * 100) / 100;
-    persistAndNotify();
-    return { ok: true };
+    return updateSettings({ pointRate: rateVal });
   }
 
   function addRewardItem(payload) {
     var title = (payload.title || '').trim();
     if (!title) return { ok: false };
 
-    var category = payload.category === 'relax' ? 'relax' : 'shop';
+    var cats = state.settings.rewardCategories;
+    var validCat = cats.some(function (c) {
+      return c.id === payload.category;
+    });
+    var category = validCat ? payload.category : cats[0].id;
+
     var rawAmount = Number(payload.amount);
     var amount =
       Number.isFinite(rawAmount) && rawAmount >= 0
@@ -719,7 +985,7 @@
     });
     if (!item) return { ok: false };
 
-    var catLabel = item.category === 'relax' ? '放鬆' : '購物';
+    var catLabel = getCategoryName(item.category);
 
     if (!item.redeemed) {
       var cost = calcPointsFromAmount(item.amount);
@@ -768,6 +1034,7 @@
     state = Storage.sanitizeState(newState);
     state.futureLog = sortFutureLog(state.futureLog);
     state.checkInBuffer.entries = sortBufferEntriesDesc(state.checkInBuffer.entries);
+    normalizeLevelExp();
     persistAndNotify();
   }
 
@@ -778,14 +1045,19 @@
     getTodayISO: getTodayISO,
     formatDisplayDate: formatDisplayDate,
     formatISODisplayDate: formatISODisplayDate,
-    calcPointsFromAmount: calcPointsFromAmount,
+    getLevelMeta: getLevelMeta,
     getExpProgress: getExpProgress,
+    calcPointsFromAmount: calcPointsFromAmount,
+    getCategoryName: getCategoryName,
+    updateSettings: updateSettings,
+    addRewardCategory: addRewardCategory,
+    renameRewardCategory: renameRewardCategory,
+    deleteRewardCategory: deleteRewardCategory,
     addFutureItem: addFutureItem,
     updateFutureItem: updateFutureItem,
     deleteFutureItem: deleteFutureItem,
     addPoolTask: addPoolTask,
     cyclePoolStatus: cyclePoolStatus,
-    updatePoolTaskMeta: updatePoolTaskMeta,
     deletePoolTask: deletePoolTask,
     clearCompletedPoolTasks: clearCompletedPoolTasks,
     setBufferRangeDays: setBufferRangeDays,

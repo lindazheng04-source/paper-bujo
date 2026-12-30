@@ -23,7 +23,16 @@
           <p class="brand-subtitle">每日花三分鐘整理，接著關掉螢幕，回歸實體紙筆。</p>
         </div>
         <div class="header-meta">
-          <time id="today-date" class="today-date"></time>
+          <div class="header-meta-top">
+            <time id="today-date" class="today-date"></time>
+            <button
+              type="button"
+              id="settings-toggle-btn"
+              class="settings-trigger"
+              aria-expanded="false"
+              aria-controls="settings-panel"
+            >設定</button>
+          </div>
           <div class="symbol-legend" aria-label="子彈筆記符號說明">
             <span><span class="symbol-glyph">•</span>待辦</span>
             <span><span class="symbol-glyph">×</span>完成</span>
@@ -33,10 +42,11 @@
         </div>
       </div>
 
-      <!-- Fixed Header Status Bar: EXP + Available Points -->
-      <div id="header-status-bar" class="status-bar" aria-label="經驗值與積分狀態">
+      <!-- Fixed Header Status Bar: Dynamic Lv.X + EXP % Bar + Available Points -->
+      <div id="header-status-bar" class="status-bar" aria-label="等級、經驗值與積分狀態">
         <div class="status-exp-group">
-          <span class="status-label">EXP</span>
+          <span id="header-level-badge" class="status-level-badge">Lv.1</span>
+          <span class="status-divider" aria-hidden="true">|</span>
           <div
             id="header-exp-bar"
             class="status-exp-track"
@@ -44,22 +54,144 @@
             aria-valuemin="0"
             aria-valuemax="50"
             aria-valuenow="0"
-            aria-label="EXP 進度條"
+            aria-label="EXP 升級進度"
           >
             <div id="header-exp-fill" class="status-exp-fill"></div>
             <div class="status-exp-ticks" aria-hidden="true">
               <span></span><span></span><span></span><span></span><span></span>
             </div>
           </div>
-          <span id="header-exp-value" class="status-exp-value">0</span>
+          <span id="header-exp-value" class="status-exp-value">0 / 50 (0%)</span>
         </div>
 
         <div class="status-points-group">
-          <span class="status-label">目前積分：</span>
+          <span class="status-divider status-divider--desktop" aria-hidden="true">|</span>
+          <span class="status-label">可用積分：</span>
           <span id="header-points-value" class="status-points-value">0 pt</span>
         </div>
       </div>
     </header>
+
+    <!-- Collapsible Customization Settings Panel -->
+    <section id="settings-panel" class="sheet settings-panel" aria-labelledby="settings-heading" hidden>
+      <div class="sheet-header">
+        <div class="sheet-title-group">
+          <h2 id="settings-heading" class="sheet-title">客製化設定</h2>
+          <span class="sheet-en">Preferences</span>
+        </div>
+        <button type="button" id="settings-close-btn" class="btn btn--ghost">收合設定</button>
+      </div>
+
+      <div class="settings-grid">
+        <!-- 1. Default Task Points & Overdue Penalty -->
+        <div class="setting-block">
+          <h3 class="setting-title">待辦分值與逾期規則</h3>
+          <div class="setting-row">
+            <label class="inline-field">
+              <span class="inline-field-label">預設待辦分值</span>
+              <input
+                id="setting-default-task-pts"
+                class="field-input field-input--num"
+                type="number"
+                min="0"
+                max="9999"
+                step="1"
+                value="10"
+              >
+              <span class="inline-field-unit">pt</span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <span class="inline-field-label">逾期完成扣分</span>
+            <div class="date-mode-toggle" role="group" aria-label="逾期扣分比例">
+              <button type="button" class="date-mode-btn is-active" data-setting-overdue="full">等量扣除</button>
+              <button type="button" class="date-mode-btn" data-setting-overdue="half">扣一半</button>
+              <button type="button" class="date-mode-btn" data-setting-overdue="none">不倒扣</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Check-in Buffer Points & Point Rate -->
+        <div class="setting-block">
+          <h3 class="setting-title">打卡給分與兌換比例</h3>
+          <div class="setting-row">
+            <label class="inline-field">
+              <span class="inline-field-label">打卡暫存分值</span>
+              <input
+                id="setting-checkin-pts"
+                class="field-input field-input--num"
+                type="number"
+                min="0"
+                max="9999"
+                step="1"
+                value="5"
+              >
+              <span class="inline-field-unit">pt（0 = 關閉）</span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <label class="inline-field">
+              <span class="inline-field-label">兌換換算：1 金額 =</span>
+              <input
+                id="setting-point-rate"
+                class="field-input field-input--rate"
+                type="number"
+                min="0.01"
+                max="1000"
+                step="0.1"
+                value="1"
+              >
+              <span class="inline-field-unit">pt</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 3. Dynamic Level Difficulty & Multipliers -->
+        <div class="setting-block setting-block--wide">
+          <h3 class="setting-title">動態等級難度與倍率</h3>
+          <div class="setting-row setting-row--wrap">
+            <div class="date-mode-toggle" role="group" aria-label="升級難度切換">
+              <button type="button" class="date-mode-btn" data-setting-difficulty="easy">簡單</button>
+              <button type="button" class="date-mode-btn is-active" data-setting-difficulty="normal">一般</button>
+              <button type="button" class="date-mode-btn" data-setting-difficulty="hard">困難</button>
+            </div>
+            <div class="multiplier-inputs">
+              <label class="inline-field">
+                <span>簡單 ×</span>
+                <input id="setting-mult-easy" class="field-input field-input--rate" type="number" min="1" max="50" step="0.5" value="3">
+              </label>
+              <label class="inline-field">
+                <span>一般 ×</span>
+                <input id="setting-mult-normal" class="field-input field-input--rate" type="number" min="1" max="50" step="0.5" value="5">
+              </label>
+              <label class="inline-field">
+                <span>困難 ×</span>
+                <input id="setting-mult-hard" class="field-input field-input--rate" type="number" min="1" max="50" step="0.5" value="8">
+              </label>
+            </div>
+          </div>
+          <p id="setting-level-preview" class="setting-preview"></p>
+        </div>
+
+        <!-- 4. Custom Reward Categories -->
+        <div class="setting-block setting-block--wide">
+          <h3 class="setting-title">自訂兌換清單分類</h3>
+          <ul id="setting-categories-list" class="category-manage-list"></ul>
+          <form id="setting-add-category-form" class="form-row form-row--inline" autocomplete="off">
+            <input
+              id="setting-new-category-input"
+              class="field-input field-input--compact"
+              type="text"
+              placeholder="新增分類，例如：咖啡基金、閱讀預算、休息時數"
+              maxlength="40"
+              required
+            >
+            <button type="submit" class="btn btn--outline btn--compact">新增分類</button>
+          </form>
+          <p id="settings-feedback" class="inline-hint settings-feedback" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
 
     <main class="notebook-spread">
       <!-- Left Page: Future Log & Weekly Pool -->
@@ -240,18 +372,15 @@
           </div>
           <p class="sheet-desc">規劃想買的物品或放鬆時光；金額與所需積分連動，已兌換後調整金額會自動依差額多退少補。</p>
 
-          <div class="category-tabs" role="tablist" aria-label="清單分類篩選">
-            <button type="button" class="cat-tab is-active" data-reward-filter="all">全部</button>
-            <button type="button" class="cat-tab" data-reward-filter="shop">購物清單</button>
-            <button type="button" class="cat-tab" data-reward-filter="relax">放鬆清單</button>
-          </div>
+          <div id="reward-filter-tabs" class="category-tabs" role="tablist" aria-label="清單分類篩選"></div>
 
           <form id="reward-form" class="entry-form" autocomplete="off">
             <div class="form-row">
-              <div class="date-mode-toggle" role="group" aria-label="項目分類">
-                <button type="button" class="date-mode-btn is-active" data-reward-cat="shop">購物清單</button>
-                <button type="button" class="date-mode-btn" data-reward-cat="relax">放鬆清單</button>
-              </div>
+              <select
+                id="reward-category-select"
+                class="field-input field-input--select"
+                aria-label="項目分類"
+              ></select>
               <input
                 id="reward-title-input"
                 class="field-input field-input--title"

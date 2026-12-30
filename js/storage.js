@@ -2,12 +2,14 @@
   'use strict';
 
   var STORAGE_KEY = 'paper_bujo_inbox_v1';
-  var SCHEMA_VERSION = 3;
+  var SCHEMA_VERSION = 4;
   var DEFAULT_TASK_POINTS = 10;
+  var DEFAULT_CHECKIN_POINTS = 5;
   var MAX_LOGS = 60;
   var MAX_HISTORY = 25;
   var VALID_STATUSES = ['todo', 'done', 'migrated'];
-  var VALID_CATEGORIES = ['shop', 'relax'];
+  var VALID_OVERDUE_MODES = ['full', 'half', 'none'];
+  var VALID_DIFFICULTIES = ['easy', 'normal', 'hard'];
   var DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
   var FULL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -57,6 +59,29 @@
     );
   }
 
+  function createDefaultCategories() {
+    return [
+      { id: 'shop', name: '購物清單' },
+      { id: 'relax', name: '放鬆清單' }
+    ];
+  }
+
+  function createDefaultSettings() {
+    return {
+      defaultTaskPoints: DEFAULT_TASK_POINTS,
+      overduePenaltyMode: 'full',
+      checkInPoints: DEFAULT_CHECKIN_POINTS,
+      difficulty: 'normal',
+      difficultyMultipliers: {
+        easy: 3,
+        normal: 5,
+        hard: 8
+      },
+      pointRate: 1,
+      rewardCategories: createDefaultCategories()
+    };
+  }
+
   function createDefaultCheckInBuffer() {
     return {
       rangeDays: 3,
@@ -69,7 +94,9 @@
   function createDefaultState() {
     return {
       version: SCHEMA_VERSION,
+      settings: createDefaultSettings(),
       stats: {
+        level: 1,
         exp: 0,
         points: 0,
         pointRate: 1
@@ -80,6 +107,80 @@
       rewardItems: [],
       pointLogs: []
     };
+  }
+
+  function sanitizeCategory(cat) {
+    if (!cat || typeof cat !== 'object') return null;
+    var name = typeof cat.name === 'string' ? cat.name.trim() : '';
+    if (!name) return null;
+    return {
+      id: typeof cat.id === 'string' && cat.id.trim() ? cat.id.trim() : generateId('cat'),
+      name: name.slice(0, 40)
+    };
+  }
+
+  function sanitizeMultiplier(rawVal, fallback) {
+    var n = Number(rawVal);
+    if (!Number.isFinite(n) || n < 1) return fallback;
+    return Math.min(50, Math.round(n * 10) / 10);
+  }
+
+  function sanitizeSettings(rawSettings, legacyStats) {
+    var base = createDefaultSettings();
+    var src = rawSettings && typeof rawSettings === 'object' ? rawSettings : {};
+
+    var rawDefaultPts = Number(src.defaultTaskPoints);
+    if (Number.isFinite(rawDefaultPts) && rawDefaultPts >= 0) {
+      base.defaultTaskPoints = Math.min(9999, Math.round(rawDefaultPts));
+    }
+
+    if (VALID_OVERDUE_MODES.indexOf(src.overduePenaltyMode) !== -1) {
+      base.overduePenaltyMode = src.overduePenaltyMode;
+    }
+
+    var rawCheckInPts = Number(src.checkInPoints);
+    if (Number.isFinite(rawCheckInPts) && rawCheckInPts >= 0) {
+      base.checkInPoints = Math.min(9999, Math.round(rawCheckInPts));
+    }
+
+    if (VALID_DIFFICULTIES.indexOf(src.difficulty) !== -1) {
+      base.difficulty = src.difficulty;
+    }
+
+    if (src.difficultyMultipliers && typeof src.difficultyMultipliers === 'object') {
+      base.difficultyMultipliers = {
+        easy: sanitizeMultiplier(src.difficultyMultipliers.easy, 3),
+        normal: sanitizeMultiplier(src.difficultyMultipliers.normal, 5),
+        hard: sanitizeMultiplier(src.difficultyMultipliers.hard, 8)
+      };
+    }
+
+    var rateSource =
+      src.pointRate !== undefined
+        ? src.pointRate
+        : legacyStats && legacyStats.pointRate !== undefined
+        ? legacyStats.pointRate
+        : 1;
+    var rawRate = Number(rateSource);
+    if (Number.isFinite(rawRate) && rawRate > 0) {
+      base.pointRate = Math.round(rawRate * 100) / 100;
+    }
+
+    if (Array.isArray(src.rewardCategories)) {
+      var seen = {};
+      var cleaned = [];
+      src.rewardCategories.map(sanitizeCategory).filter(Boolean).forEach(function (c) {
+        if (!seen[c.id]) {
+          seen[c.id] = true;
+          cleaned.push(c);
+        }
+      });
+      if (cleaned.length > 0) {
+        base.rewardCategories = cleaned;
+      }
+    }
+
+    return base;
   }
 
   function sanitizeFutureItem(item) {
@@ -97,7 +198,7 @@
     };
   }
 
-  function sanitizePoolItem(item) {
+  function sanitizePoolItem(item, defaultPts) {
     if (!item || typeof item !== 'object') return null;
     var title = typeof item.title === 'string' ? item.title.trim() : '';
     if (!title) return null;
@@ -112,7 +213,7 @@
     var pointsValue =
       Number.isFinite(rawPts) && rawPts >= 0
         ? Math.min(9999, Math.round(rawPts))
-        : DEFAULT_TASK_POINTS;
+        : defaultPts;
 
     var completedDate = normalizeDateInput(item.completedDate);
     if (!FULL_DATE_PATTERN.test(completedDate)) {
@@ -141,6 +242,9 @@
     if (!title) return null;
 
     var status = VALID_STATUSES.indexOf(item.status) !== -1 ? item.status : 'done';
+    var rawDelta = Number(item.scoredDelta);
+    var scoredDelta = Number.isFinite(rawDelta) ? Math.round(rawDelta) : 0;
+
     return {
       id: typeof item.id === 'string' && item.id ? item.id : generateId('cbi'),
       sourceTaskId:
@@ -148,7 +252,8 @@
           ? item.sourceTaskId
           : null,
       title: title.slice(0, 140),
-      status: status
+      status: status,
+      scoredDelta: scoredDelta
     };
   }
 
@@ -198,13 +303,15 @@
     };
   }
 
-  function sanitizeRewardItem(item) {
+  function sanitizeRewardItem(item, validCategoryIds, fallbackCategoryId) {
     if (!item || typeof item !== 'object') return null;
     var title = typeof item.title === 'string' ? item.title.trim() : '';
     if (!title) return null;
 
     var category =
-      VALID_CATEGORIES.indexOf(item.category) !== -1 ? item.category : 'shop';
+      typeof item.category === 'string' && validCategoryIds[item.category]
+        ? item.category
+        : fallbackCategoryId;
     var rawAmount = Number(item.amount);
     var amount =
       Number.isFinite(rawAmount) && rawAmount >= 0
@@ -301,7 +408,6 @@
             return pendingMap[key];
           });
 
-        // Migrate any v2 already-transferred buffer rows cleanly into pure-text history
         if (legacyTransferred.length > 0) {
           legacyTransferred.sort(function (a, b) {
             return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
@@ -347,38 +453,79 @@
     return result;
   }
 
-  function sanitizeStats(source) {
+  function sanitizeStats(source, settings) {
+    var fallbackThreshold = Math.max(
+      1,
+      Math.round(
+        Math.max(1, settings.defaultTaskPoints || DEFAULT_TASK_POINTS) *
+          (settings.difficultyMultipliers[settings.difficulty] || 5)
+      )
+    );
+
     if (source.stats && typeof source.stats === 'object') {
-      var rawExp = Number(source.stats.exp);
       var rawPoints = Number(source.stats.points);
-      var rawRate = Number(source.stats.pointRate);
+      var safePoints = Number.isFinite(rawPoints) ? Math.round(rawPoints) : 0;
+
+      // v4 stats with explicit level
+      if (
+        source.stats.level !== undefined &&
+        Number.isFinite(Number(source.stats.level)) &&
+        Number(source.stats.level) >= 1
+      ) {
+        var safeLevel = Math.floor(Number(source.stats.level));
+        var rawExpV4 = Number(source.stats.exp);
+        var safeExpV4 =
+          Number.isFinite(rawExpV4) && rawExpV4 >= 0 ? Math.round(rawExpV4) : 0;
+        return {
+          level: safeLevel,
+          exp: safeExpV4,
+          points: safePoints,
+          pointRate: settings.pointRate
+        };
+      }
+
+      // v3 stats without level: convert cumulative exp safely into Lv + remainder
+      var legacyExpV3 = Number(source.stats.exp);
+      if (!Number.isFinite(legacyExpV3) || legacyExpV3 <= 0) {
+        return {
+          level: 1,
+          exp: 0,
+          points: safePoints,
+          pointRate: settings.pointRate
+        };
+      }
+      var roundedV3 = Math.round(legacyExpV3);
       return {
-        exp: Number.isFinite(rawExp) ? Math.round(rawExp) : 0,
-        points: Number.isFinite(rawPoints) ? Math.round(rawPoints) : 0,
-        pointRate:
-          Number.isFinite(rawRate) && rawRate > 0
-            ? Math.round(rawRate * 100) / 100
-            : 1
+        level: 1 + Math.floor(roundedV3 / fallbackThreshold),
+        exp: roundedV3 % fallbackThreshold,
+        points: safePoints,
+        pointRate: settings.pointRate
       };
     }
 
-    // Backward-compatible migration from v1/v2 `rpg`
+    // v1/v2 `rpg` fallback
     if (source.rpg && typeof source.rpg === 'object') {
       var oldExp = Number(source.rpg.exp);
       var oldCycles = Number(source.rpg.completedCycles);
-      var migratedExp =
+      var migratedTotal =
         (Number.isFinite(oldCycles) && oldCycles > 0
           ? Math.floor(oldCycles) * 50
           : 0) +
         (Number.isFinite(oldExp) && oldExp > 0 ? Math.floor(oldExp) * 10 : 0);
       return {
-        exp: migratedExp,
-        points: migratedExp,
-        pointRate: 1
+        level: 1 + Math.floor(migratedTotal / fallbackThreshold),
+        exp: migratedTotal % fallbackThreshold,
+        points: migratedTotal,
+        pointRate: settings.pointRate
       };
     }
 
-    return { exp: 0, points: 0, pointRate: 1 };
+    return {
+      level: 1,
+      exp: 0,
+      points: 0,
+      pointRate: settings.pointRate
+    };
   }
 
   function sanitizeState(raw) {
@@ -389,7 +536,8 @@
 
     var source = raw.data && typeof raw.data === 'object' ? raw.data : raw;
 
-    base.stats = sanitizeStats(source);
+    base.settings = sanitizeSettings(source.settings, source.stats);
+    base.stats = sanitizeStats(source, base.settings);
 
     if (Array.isArray(source.futureLog)) {
       base.futureLog = source.futureLog
@@ -399,7 +547,9 @@
 
     if (Array.isArray(source.weeklyPool)) {
       base.weeklyPool = source.weeklyPool
-        .map(sanitizePoolItem)
+        .map(function (item) {
+          return sanitizePoolItem(item, base.settings.defaultTaskPoints);
+        })
         .filter(Boolean);
     }
 
@@ -408,9 +558,17 @@
       source.paperSync
     );
 
+    var validCategoryIds = {};
+    base.settings.rewardCategories.forEach(function (c) {
+      validCategoryIds[c.id] = true;
+    });
+    var fallbackCategoryId = base.settings.rewardCategories[0].id;
+
     if (Array.isArray(source.rewardItems)) {
       base.rewardItems = source.rewardItems
-        .map(sanitizeRewardItem)
+        .map(function (item) {
+          return sanitizeRewardItem(item, validCategoryIds, fallbackCategoryId);
+        })
         .filter(Boolean);
     } else if (
       source.rpg &&
@@ -418,11 +576,10 @@
       typeof source.rpg.rewardText === 'string' &&
       source.rpg.rewardText.trim()
     ) {
-      // Carry over legacy v1/v2 custom reward text into the new redemption list
       base.rewardItems = [
         {
           id: generateId('rw'),
-          category: 'relax',
+          category: validCategoryIds.relax ? 'relax' : fallbackCategoryId,
           title: source.rpg.rewardText.trim().slice(0, 120),
           amount: 50,
           redeemed: false,
@@ -513,6 +670,7 @@
             Array.isArray(payload.futureLog) ||
             Array.isArray(payload.weeklyPool) ||
             Array.isArray(payload.rewardItems) ||
+            (payload.settings && typeof payload.settings === 'object') ||
             (payload.stats && typeof payload.stats === 'object') ||
             (payload.checkInBuffer && typeof payload.checkInBuffer === 'object') ||
             (payload.rpg && typeof payload.rpg === 'object');
@@ -541,6 +699,7 @@
     STORAGE_KEY: STORAGE_KEY,
     SCHEMA_VERSION: SCHEMA_VERSION,
     DEFAULT_TASK_POINTS: DEFAULT_TASK_POINTS,
+    DEFAULT_CHECKIN_POINTS: DEFAULT_CHECKIN_POINTS,
     MAX_LOGS: MAX_LOGS,
     MAX_HISTORY: MAX_HISTORY,
     normalizeDateInput: normalizeDateInput,

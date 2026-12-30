@@ -37,31 +37,161 @@
     return String(iso || '').replace(/-/g, '.');
   }
 
-  function renderHeader(state) {
+  function renderHeader(state, ui) {
     var display = Store.formatDisplayDate(new Date());
     var headerEl = document.getElementById('today-date');
     if (headerEl) headerEl.textContent = display;
 
+    var toggleBtn = document.getElementById('settings-toggle-btn');
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', ui.settingsOpen ? 'true' : 'false');
+    }
+
     var statusBar = document.getElementById('header-status-bar');
+    var levelBadge = document.getElementById('header-level-badge');
     var expTrack = document.getElementById('header-exp-bar');
     var expFill = document.getElementById('header-exp-fill');
     var expValue = document.getElementById('header-exp-value');
     var pointsValue = document.getElementById('header-points-value');
-    if (!statusBar || !expTrack || !expFill || !expValue || !pointsValue) return;
+    if (
+      !statusBar ||
+      !levelBadge ||
+      !expTrack ||
+      !expFill ||
+      !expValue ||
+      !pointsValue
+    ) {
+      return;
+    }
 
     var progress = Store.getExpProgress();
     var points = state.stats.points;
-    var pct = Math.round(progress.filledRatio * 100);
 
-    expFill.style.width = pct + '%';
-    expTrack.setAttribute('aria-valuenow', String(Math.max(0, progress.inCycle)));
-    expTrack.classList.toggle('is-negative', progress.isNegative);
-    expValue.textContent = String(progress.exp);
-    expValue.classList.toggle('is-negative', progress.isNegative);
+    levelBadge.textContent = 'Lv.' + progress.level;
+    expFill.style.width = progress.percent + '%';
+    expTrack.setAttribute('aria-valuemax', String(progress.expNeeded));
+    expTrack.setAttribute('aria-valuenow', String(progress.exp));
+    expValue.textContent =
+      progress.exp + ' / ' + progress.expNeeded + ' (' + progress.percent + '%)';
 
     pointsValue.textContent = points + ' pt';
     pointsValue.classList.toggle('is-negative', points < 0);
-    statusBar.classList.toggle('is-negative', points < 0 || progress.isNegative);
+    statusBar.classList.toggle('is-negative', points < 0);
+  }
+
+  function renderSettingsPanel(state, ui) {
+    var panel = document.getElementById('settings-panel');
+    if (!panel) return;
+
+    panel.hidden = !ui.settingsOpen;
+    if (!ui.settingsOpen) return;
+
+    var settings = state.settings;
+    var defaultPtsEl = document.getElementById('setting-default-task-pts');
+    var checkInPtsEl = document.getElementById('setting-checkin-pts');
+    var pointRateEl = document.getElementById('setting-point-rate');
+    var multEasyEl = document.getElementById('setting-mult-easy');
+    var multNormalEl = document.getElementById('setting-mult-normal');
+    var multHardEl = document.getElementById('setting-mult-hard');
+    var previewEl = document.getElementById('setting-level-preview');
+    var catListEl = document.getElementById('setting-categories-list');
+    var feedbackEl = document.getElementById('settings-feedback');
+
+    if (defaultPtsEl && document.activeElement !== defaultPtsEl) {
+      defaultPtsEl.value = String(settings.defaultTaskPoints);
+    }
+    if (checkInPtsEl && document.activeElement !== checkInPtsEl) {
+      checkInPtsEl.value = String(settings.checkInPoints);
+    }
+    if (pointRateEl && document.activeElement !== pointRateEl) {
+      pointRateEl.value = String(settings.pointRate);
+    }
+    if (multEasyEl && document.activeElement !== multEasyEl) {
+      multEasyEl.value = String(settings.difficultyMultipliers.easy);
+    }
+    if (multNormalEl && document.activeElement !== multNormalEl) {
+      multNormalEl.value = String(settings.difficultyMultipliers.normal);
+    }
+    if (multHardEl && document.activeElement !== multHardEl) {
+      multHardEl.value = String(settings.difficultyMultipliers.hard);
+    }
+
+    document.querySelectorAll('[data-setting-overdue]').forEach(function (btn) {
+      btn.classList.toggle(
+        'is-active',
+        btn.getAttribute('data-setting-overdue') === settings.overduePenaltyMode
+      );
+    });
+
+    document
+      .querySelectorAll('[data-setting-difficulty]')
+      .forEach(function (btn) {
+        btn.classList.toggle(
+          'is-active',
+          btn.getAttribute('data-setting-difficulty') === settings.difficulty
+        );
+      });
+
+    if (previewEl) {
+      var meta = Store.getLevelMeta();
+      if (meta.sampleCount > 0) {
+        previewEl.textContent =
+          '試算：依你近 ' +
+          meta.sampleCount +
+          ' 筆任務平均 ' +
+          meta.avgDisplay +
+          ' pt × ' +
+          meta.multiplier +
+          ' = 需 ' +
+          meta.expNeeded +
+          ' EXP 升級';
+      } else {
+        previewEl.textContent =
+          '試算：目前尚無含分值待辦，依預設 ' +
+          meta.avgDisplay +
+          ' pt × ' +
+          meta.multiplier +
+          ' = 需 ' +
+          meta.expNeeded +
+          ' EXP 升級';
+      }
+    }
+
+    if (catListEl) {
+      var canDelete = settings.rewardCategories.length > 1;
+      catListEl.innerHTML = settings.rewardCategories
+        .map(function (cat) {
+          var isConfirming = ui.confirmDeleteId === 'cat:' + cat.id;
+          var delBtn = canDelete
+            ? isConfirming
+              ? '<button type="button" class="btn btn--ghost btn--confirm-delete" data-action="confirm-delete-category" data-id="' +
+                escapeHtml(cat.id) +
+                '">確認刪除</button>'
+              : '<button type="button" class="btn btn--ghost btn--ghost-danger" data-action="ask-delete-category" data-id="' +
+                escapeHtml(cat.id) +
+                '">刪除</button>'
+            : '';
+
+          return (
+            '<li class="category-manage-item">' +
+            '<input class="field-input" type="text" data-action="rename-category" data-id="' +
+            escapeHtml(cat.id) +
+            '" value="' +
+            escapeHtml(cat.name) +
+            '" maxlength="40" aria-label="重新命名分類 ' +
+            escapeHtml(cat.name) +
+            '">' +
+            delBtn +
+            '</li>'
+          );
+        })
+        .join('');
+    }
+
+    if (feedbackEl) {
+      feedbackEl.textContent = ui.settingsFeedback || '';
+      feedbackEl.classList.toggle('is-warn', Boolean(ui.settingsFeedbackIsWarn));
+    }
   }
 
   function renderFutureLog(state, ui) {
@@ -152,7 +282,12 @@
     var countEl = document.getElementById('pool-count');
     var hintEl = document.getElementById('pool-hint');
     var footerEl = document.getElementById('pool-footer');
+    var pointsInput = document.getElementById('pool-points-input');
     if (!listEl || !countEl || !hintEl || !footerEl) return;
+
+    if (pointsInput && !ui.poolPointsTouched && document.activeElement !== pointsInput) {
+      pointsInput.value = String(state.settings.defaultTaskPoints);
+    }
 
     var tasks = state.weeklyPool;
     var today = Store.getTodayISO();
@@ -214,7 +349,7 @@
           } else {
             if (task.pointsValue > 0) {
               pills.push(
-                '<span class="meta-pill">±' + task.pointsValue + ' pt</span>'
+                '<span class="meta-pill">' + task.pointsValue + ' pt</span>'
               );
             }
             if (task.deadline < today) {
@@ -223,6 +358,10 @@
               );
             }
           }
+        } else if (task.pointsValue > 0 && task.status !== 'done') {
+          pills.push(
+            '<span class="meta-pill">' + task.pointsValue + ' pt（未設死線）</span>'
+          );
         }
 
         var submetaHtml =
@@ -308,7 +447,12 @@
     });
 
     var visible = Store.getVisibleBufferEntries();
-    summaryEl.textContent = '待轉移 ' + visible.pendingWithContentCount + ' 天';
+    var checkInPtsNote =
+      state.settings.checkInPoints > 0
+        ? ' · 打卡 +' + state.settings.checkInPoints + ' pt'
+        : '';
+    summaryEl.textContent =
+      '待轉移 ' + visible.pendingWithContentCount + ' 天' + checkInPtsNote;
 
     if (visible.entries.length === 0) {
       var lastNote = buffer.lastTransferredAt
@@ -329,6 +473,12 @@
               entry.items
                 .map(function (item) {
                   var meta = STATUS_META[item.status] || STATUS_META.done;
+                  var ptBadge =
+                    item.scoredDelta > 0
+                      ? '<span class="meta-pill meta-pill--gain">+' +
+                        item.scoredDelta +
+                        ' pt</span>'
+                      : '';
                   return (
                     '<li class="buffer-item-row">' +
                     '<div class="buffer-item-main">' +
@@ -348,6 +498,7 @@
                     '">' +
                     escapeHtml(item.title) +
                     '</span>' +
+                    ptBadge +
                     '</div>' +
                     '<button type="button" class="btn btn--ghost" data-action="delete-buffer-item" data-date="' +
                     escapeHtml(entry.date) +
@@ -376,7 +527,7 @@
             '<form class="buffer-add-form" data-action="add-buffer-item" data-date="' +
             escapeHtml(entry.date) +
             '" autocomplete="off">' +
-            '<input class="buffer-inline-input" type="text" name="title" placeholder="補記項目（Enter 加入）…" maxlength="140" aria-label="新增 ' +
+            '<input class="buffer-inline-input" type="text" name="title" placeholder="補記打卡項目（Enter 完成加入）…" maxlength="140" aria-label="新增 ' +
             escapeHtml(entry.date) +
             ' 項目">' +
             '<button type="submit" class="btn btn--ghost">加入</button>' +
@@ -449,10 +600,10 @@
 
   function renderRewardsAndLedger(state, ui) {
     var rateInput = document.getElementById('point-rate-input');
+    var filterTabsEl = document.getElementById('reward-filter-tabs');
+    var catSelectEl = document.getElementById('reward-category-select');
     var listEl = document.getElementById('reward-list');
     var feedbackEl = document.getElementById('reward-feedback');
-    var filterBtns = document.querySelectorAll('[data-reward-filter]');
-    var catBtns = document.querySelectorAll('[data-reward-cat]');
     var amountInput = document.getElementById('reward-amount-input');
     var previewPts = document.getElementById('reward-preview-pts');
     var ledgerSummary = document.getElementById('ledger-summary');
@@ -460,6 +611,8 @@
 
     if (
       !rateInput ||
+      !filterTabsEl ||
+      !catSelectEl ||
       !listEl ||
       !feedbackEl ||
       !amountInput ||
@@ -470,23 +623,55 @@
       return;
     }
 
+    var categories = state.settings.rewardCategories;
+
     if (document.activeElement !== rateInput) {
-      rateInput.value = String(state.stats.pointRate);
+      rateInput.value = String(state.settings.pointRate);
     }
 
-    filterBtns.forEach(function (btn) {
-      btn.classList.toggle(
-        'is-active',
-        btn.getAttribute('data-reward-filter') === ui.rewardFilter
-      );
+    // Ensure active filter & selected category exist
+    var validCatIds = {};
+    categories.forEach(function (c) {
+      validCatIds[c.id] = true;
     });
+    if (ui.rewardFilter !== 'all' && !validCatIds[ui.rewardFilter]) {
+      ui.rewardFilter = 'all';
+    }
+    if (!validCatIds[ui.newRewardCategory]) {
+      ui.newRewardCategory = categories[0].id;
+    }
 
-    catBtns.forEach(function (btn) {
-      btn.classList.toggle(
-        'is-active',
-        btn.getAttribute('data-reward-cat') === ui.newRewardCategory
-      );
-    });
+    filterTabsEl.innerHTML =
+      '<button type="button" class="cat-tab' +
+      (ui.rewardFilter === 'all' ? ' is-active' : '') +
+      '" data-action="filter-reward-cat" data-cat="all">全部</button>' +
+      categories
+        .map(function (cat) {
+          return (
+            '<button type="button" class="cat-tab' +
+            (ui.rewardFilter === cat.id ? ' is-active' : '') +
+            '" data-action="filter-reward-cat" data-cat="' +
+            escapeHtml(cat.id) +
+            '">' +
+            escapeHtml(cat.name) +
+            '</button>'
+          );
+        })
+        .join('');
+
+    catSelectEl.innerHTML = categories
+      .map(function (cat) {
+        return (
+          '<option value="' +
+          escapeHtml(cat.id) +
+          '"' +
+          (ui.newRewardCategory === cat.id ? ' selected' : '') +
+          '>' +
+          escapeHtml(cat.name) +
+          '</option>'
+        );
+      })
+      .join('');
 
     var previewVal = Store.calcPointsFromAmount(amountInput.value || 0);
     previewPts.textContent = '= ' + previewVal + ' pt';
@@ -505,8 +690,8 @@
     } else {
       listEl.innerHTML = filtered
         .map(function (item) {
-          var isRelax = item.category === 'relax';
-          var catText = isRelax ? '放鬆' : '購物';
+          var catText = Store.getCategoryName(item.category);
+          var isAltStyle = item.category === 'relax';
           var requiredPts = Store.calcPointsFromAmount(item.amount);
           var ptsLabel = item.redeemed
             ? '已扣 ' + item.redeemedPoints + ' pt'
@@ -535,9 +720,9 @@
             '<div class="reward-row-top">' +
             '<div class="reward-title-group">' +
             '<span class="cat-pill' +
-            (isRelax ? ' cat-pill--relax' : '') +
+            (isAltStyle ? ' cat-pill--relax' : '') +
             '">' +
-            catText +
+            escapeHtml(catText) +
             '</span>' +
             '<span class="reward-title' +
             (item.redeemed ? ' is-redeemed' : '') +
@@ -579,7 +764,7 @@
 
     if (logs.length === 0) {
       ledgerList.innerHTML =
-        '<li class="empty-note">尚無積分收支紀錄。完成含死線的待辦或兌換項目後將自動記帳。</li>';
+        '<li class="empty-note">尚無積分收支紀錄。完成待辦、打卡或兌換項目後將自動記帳。</li>';
     } else {
       ledgerList.innerHTML = logs
         .slice(0, 15)
@@ -623,7 +808,8 @@
   }
 
   function renderAll(state, ui) {
-    renderHeader(state);
+    renderHeader(state, ui);
+    renderSettingsPanel(state, ui);
     renderFutureLog(state, ui);
     renderWeeklyPool(state, ui);
     renderTransferBuffer(state, ui);
