@@ -1453,6 +1453,17 @@ select:focus-visible {
   color: var(--accent-brick);
 }
 
+.backup-reminder {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.backup-reminder-warn {
+  color: var(--accent-brick);
+  font-weight: 500;
+  margin-left: 0.3rem;
+}
+
 /* Desktop Two-Column Notebook Layout */
 @media (min-width: 860px) {
   .notebook {

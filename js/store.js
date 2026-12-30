@@ -1021,7 +1021,44 @@
     persistAndNotify();
   }
 
-  /* Backup Restore */
+  /* Backup Reminder & Restore */
+  function recordBackupExported() {
+    state.lastBackupAt = new Date().toISOString();
+    persistAndNotify();
+    return state.lastBackupAt;
+  }
+
+  function getBackupReminderStatus() {
+    var hasData =
+      state.futureLog.length > 0 ||
+      state.weeklyPool.length > 0 ||
+      state.habits.length > 0 ||
+      state.rewardItems.length > 0 ||
+      state.pointLogs.length > 0 ||
+      state.checkInBuffer.entries.length > 0 ||
+      state.checkInBuffer.history.length > 0;
+
+    var lastBackupAt = state.lastBackupAt || null;
+    var daysSince = null;
+    if (lastBackupAt) {
+      var ms = Date.parse(lastBackupAt);
+      if (!Number.isNaN(ms)) {
+        daysSince = Math.max(0, Math.floor((Date.now() - ms) / (24 * 60 * 60 * 1000)));
+      }
+    }
+
+    var needsReminder =
+      (daysSince !== null && daysSince > 14) ||
+      (lastBackupAt === null && hasData);
+
+    return {
+      hasData: hasData,
+      lastBackupAt: lastBackupAt,
+      daysSince: daysSince,
+      needsReminder: needsReminder
+    };
+  }
+
   function replaceState(newState) {
     state = Storage.sanitizeState(newState);
     state.futureLog = sortFutureLog(state.futureLog);
@@ -1069,6 +1106,8 @@
     updateRewardItemAmount: updateRewardItemAmount,
     toggleRedeemRewardItem: toggleRedeemRewardItem,
     deleteRewardItem: deleteRewardItem,
+    recordBackupExported: recordBackupExported,
+    getBackupReminderStatus: getBackupReminderStatus,
     replaceState: replaceState
   };
 })(window);

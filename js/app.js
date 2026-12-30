@@ -416,6 +416,7 @@
     var importInput = document.getElementById('import-json-input');
 
     exportBtn.addEventListener('click', function () {
+      Store.recordBackupExported();
       var filename = Storage.exportBackup(Store.getState());
       setBackupMessage('已匯出備份 ' + filename, false);
     });

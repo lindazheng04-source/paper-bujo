@@ -885,14 +885,27 @@
 
   function renderBackupStatus(ui) {
     var statusEl = document.getElementById('backup-status');
-    if (!statusEl) return;
+    if (statusEl) {
+      if (ui.backupMessage) {
+        statusEl.textContent = ' · ' + ui.backupMessage;
+        statusEl.classList.toggle('is-error', Boolean(ui.backupIsError));
+      } else {
+        statusEl.textContent = '';
+        statusEl.classList.remove('is-error');
+      }
+    }
 
-    if (ui.backupMessage) {
-      statusEl.textContent = ' · ' + ui.backupMessage;
-      statusEl.classList.toggle('is-error', Boolean(ui.backupIsError));
-    } else {
-      statusEl.textContent = '';
-      statusEl.classList.remove('is-error');
+    var reminderEl = document.getElementById('backup-reminder');
+    if (reminderEl) {
+      var reminder = Store.getBackupReminderStatus();
+      var baseText =
+        reminder.daysSince === null
+          ? '上次備份：尚未備份'
+          : '上次備份：' + reminder.daysSince + ' 天前';
+      var warnHtml = reminder.needsReminder
+        ? '<span class="backup-reminder-warn">· 建議匯出 JSON 備份</span>'
+        : '';
+      reminderEl.innerHTML = '<span>' + escapeHtml(baseText) + '</span>' + warnHtml;
     }
   }
 

@@ -107,7 +107,8 @@
       habitChecks: {},
       checkInBuffer: createDefaultCheckInBuffer(),
       rewardItems: [],
-      pointLogs: []
+      pointLogs: [],
+      lastBackupAt: null
     };
   }
 
@@ -648,6 +649,16 @@
         .map(sanitizePointLog)
         .filter(Boolean)
         .slice(0, MAX_LOGS);
+    }
+
+    if (
+      typeof source.lastBackupAt === 'string' &&
+      source.lastBackupAt.trim() &&
+      !Number.isNaN(Date.parse(source.lastBackupAt))
+    ) {
+      base.lastBackupAt = new Date(source.lastBackupAt).toISOString();
+    } else {
+      base.lastBackupAt = null;
     }
 
     return base;
