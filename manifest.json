@@ -1,0 +1,25 @@
+{
+  "name": "紙上收件匣 — 離線子彈筆記",
+  "short_name": "紙上收件匣",
+  "description": "極簡離線子彈筆記收件匣與輕量 RPG 每日任務板，整理三分鐘後關掉螢幕回歸紙筆。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F7F4EF",
+  "theme_color": "#F7F4EF",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
