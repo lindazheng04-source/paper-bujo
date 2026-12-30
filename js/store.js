@@ -3,6 +3,7 @@
 
   var Storage = global.PaperBujo.Storage;
   var WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+  var WEEKDAYS_SHORT = ['日', '一', '二', '三', '四', '五', '六'];
   var DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
   var FULL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
   var STATUS_GLYPH = {
@@ -84,6 +85,17 @@
     return formatDisplayDate(parseISODateLocal(iso));
   }
 
+  function formatShortDateCol(iso) {
+    var d = parseISODateLocal(iso);
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return {
+      md: m + '/' + day,
+      weekday: WEEKDAYS_SHORT[d.getDay()],
+      isToday: iso === getTodayISO()
+    };
+  }
+
   function formatTimeHHMM(date) {
     var d = date || new Date();
     return (
@@ -98,15 +110,15 @@
     return Storage.getLocalDateISO(d) + ' ' + formatTimeHHMM(d);
   }
 
-  function getCutoffDateISO(days) {
-    var count = days === 7 ? 7 : 3;
+  function getHabitGridDates() {
+    var count = state.checkInBuffer.rangeDays === 7 ? 7 : 3;
     var now = new Date();
-    var cutoff = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - (count - 1)
-    );
-    return Storage.getLocalDateISO(cutoff);
+    var dates = [];
+    for (var i = count - 1; i >= 0; i -= 1) {
+      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      dates.push(Storage.getLocalDateISO(d));
+    }
+    return dates;
   }
 
   /* Dynamic Level & EXP Engine */
@@ -210,7 +222,6 @@
     };
   }
 
-  // Ensure loaded stats stay normalized to current dynamic threshold
   normalizeLevelExp();
 
   function addPointLog(label, delta) {
@@ -412,7 +423,7 @@
     persistAndNotify();
   }
 
-  /* Buffer internal helpers */
+  /* Pending Completed Tasks Buffer helpers */
   function findBufferEntryByDate(dateISO) {
     return state.checkInBuffer.entries.find(function (entry) {
       return entry.date === dateISO;
@@ -444,29 +455,44 @@
     return entry.items.length > 0 || Boolean((entry.note || '').trim());
   }
 
-  function syncTaskToTodayBuffer(task) {
+  function cleanupEmptyBufferEntries() {
+    state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
+      hasEntryContent
+    );
+  }
+
+  function syncCompletedTaskToBuffer(task) {
     if (!task) return;
     var today = getTodayISO();
-    var entry = ensureBufferEntry(today);
-    if (!entry) return;
 
-    var existingItem = entry.items.find(function (item) {
-      return item.sourceTaskId === task.id;
-    });
-
-    if (existingItem) {
-      existingItem.title = task.title;
-      existingItem.status = task.status;
-    } else {
-      entry.items.push({
-        id: Storage.generateId('cbi'),
-        sourceTaskId: task.id,
-        title: task.title,
-        status: task.status,
-        scoredDelta: 0
+    if (task.status === 'done') {
+      var entry = ensureBufferEntry(today);
+      if (!entry) return;
+      var existing = entry.items.find(function (item) {
+        return item.sourceTaskId === task.id;
       });
+      if (existing) {
+        existing.title = task.title;
+        existing.status = 'done';
+      } else {
+        entry.items.push({
+          id: Storage.generateId('cbi'),
+          sourceTaskId: task.id,
+          title: task.title,
+          status: 'done',
+          scoredDelta: 0
+        });
+      }
+      entry.transferStatus = 'pending';
+    } else {
+      // Remove un-completed task from pending buffer cleanly
+      state.checkInBuffer.entries.forEach(function (entry) {
+        entry.items = entry.items.filter(function (item) {
+          return item.sourceTaskId !== task.id;
+        });
+      });
+      cleanupEmptyBufferEntries();
     }
-    entry.transferStatus = 'pending';
   }
 
   function calcOverduePenalty(pointsValue) {
@@ -557,7 +583,7 @@
         task.isOverdue = Boolean(task.deadline && today > task.deadline);
       }
 
-      syncTaskToTodayBuffer(task);
+      syncCompletedTaskToBuffer(task);
     } else if (prevStatus === 'done') {
       task.status = 'migrated';
       if (task.scoredDelta !== 0) {
@@ -576,7 +602,7 @@
       }
       task.completedDate = '';
       task.isOverdue = false;
-      syncTaskToTodayBuffer(task);
+      syncCompletedTaskToBuffer(task);
     } else {
       task.status = 'todo';
     }
@@ -601,140 +627,82 @@
     persistAndNotify();
   }
 
-  /* 3. Single Unified Transfer Buffer + Check-in Points */
+  /* 3A. Habit Tracker Grid */
   function setBufferRangeDays(days) {
     state.checkInBuffer.rangeDays = days === 7 ? 7 : 3;
     persistAndNotify();
   }
 
-  function ensureBufferDate(dateRaw) {
-    var cleanDate = Storage.normalizeDateInput(dateRaw);
-    if (!FULL_DATE_PATTERN.test(cleanDate)) {
-      return { ok: false, error: '請選擇有效的日期。' };
-    }
-    var existed = Boolean(findBufferEntryByDate(cleanDate));
-    ensureBufferEntry(cleanDate);
+  function addHabit(title) {
+    var clean = String(title || '').trim().slice(0, 60);
+    if (!clean) return { ok: false, error: '請輸入習慣名稱。' };
+    var dup = state.habits.some(function (h) {
+      return h.title === clean;
+    });
+    if (dup) return { ok: false, error: '已存在相同的習慣名稱。' };
+
+    state.habits.push({
+      id: Storage.generateId('hb'),
+      title: clean,
+      createdAt: Date.now()
+    });
     persistAndNotify();
-    return { ok: true, date: cleanDate, existed: existed };
+    return { ok: true };
   }
 
-  function canAwardBufferItem(item) {
-    if (state.settings.checkInPoints <= 0) return false;
-    if (item.scoredDelta !== 0) return false;
-    if (item.sourceTaskId) {
-      var linked = state.weeklyPool.find(function (t) {
-        return t.id === item.sourceTaskId;
-      });
-      if (linked && linked.scoredDelta !== 0) {
-        return false; // Already scored by Weekly Pool deadline rule
-      }
+  function deleteHabit(habitId) {
+    state.habits = state.habits.filter(function (h) {
+      return h.id !== habitId;
+    });
+    if (state.habitChecks[habitId]) {
+      delete state.habitChecks[habitId];
     }
-    return true;
-  }
-
-  function addBufferItem(dateISO, title, status) {
-    var cleanTitle = (title || '').trim();
-    if (!cleanTitle) return { ok: false };
-
-    var entry = ensureBufferEntry(dateISO);
-    if (!entry) return { ok: false };
-
-    var safeStatus =
-      status === 'todo' || status === 'migrated' ? status : 'done';
-    var newItem = {
-      id: Storage.generateId('cbi'),
-      sourceTaskId: null,
-      title: cleanTitle.slice(0, 140),
-      status: safeStatus,
-      scoredDelta: 0
-    };
-
-    var scoreMessage = '';
-    if (safeStatus === 'done' && canAwardBufferItem(newItem)) {
-      var gain = state.settings.checkInPoints;
-      applyExpDelta(gain);
-      state.stats.points += gain;
-      newItem.scoredDelta = gain;
-      addPointLog('打卡完成（' + dateISO + '）：' + newItem.title, gain);
-      scoreMessage = '打卡完成「' + newItem.title + '」：+' + gain + ' EXP / +' + gain + ' pt';
-    }
-
-    entry.items.push(newItem);
-    entry.transferStatus = 'pending';
     persistAndNotify();
-    return { ok: true, message: scoreMessage };
   }
 
-  function pullOpenTasksToTodayBuffer() {
-    var openTasks = state.weeklyPool.filter(function (t) {
-      return t.status === 'todo';
-    });
-    if (openTasks.length === 0) {
-      return { ok: false, message: '本週待辦池目前沒有未完成項目。' };
-    }
-
-    var today = getTodayISO();
-    var entry = ensureBufferEntry(today);
-    var added = 0;
-
-    openTasks.forEach(function (task) {
-      var exists = entry.items.some(function (item) {
-        return (
-          item.sourceTaskId === task.id ||
-          (item.sourceTaskId === null && item.title === task.title)
-        );
-      });
-      if (!exists) {
-        entry.items.push({
-          id: Storage.generateId('cbi'),
-          sourceTaskId: task.id,
-          title: task.title,
-          status: task.status,
-          scoredDelta: 0
-        });
-        added += 1;
-      }
-    });
-
-    if (added > 0) {
-      entry.transferStatus = 'pending';
-      persistAndNotify();
-    }
-    return { ok: true, added: added };
+  function isHabitChecked(habitId, dateISO) {
+    return Boolean(
+      state.habitChecks[habitId] && state.habitChecks[habitId][dateISO]
+    );
   }
 
-  function cycleBufferItemStatus(dateISO, itemId) {
-    var entry = findBufferEntryByDate(dateISO);
-    if (!entry) return { ok: false };
-    var item = entry.items.find(function (i) {
-      return i.id === itemId;
+  function toggleHabitCell(habitId, dateISO) {
+    var habit = state.habits.find(function (h) {
+      return h.id === habitId;
     });
-    if (!item) return { ok: false };
+    if (!habit || !FULL_DATE_PATTERN.test(dateISO)) return { ok: false };
 
-    var prevStatus = item.status;
+    if (!state.habitChecks[habitId]) {
+      state.habitChecks[habitId] = {};
+    }
+
+    var existing = state.habitChecks[habitId][dateISO];
+    var shortDate = dateISO.slice(5).replace('-', '/');
     var message = '';
 
-    if (prevStatus === 'done') {
-      item.status = 'todo';
-      if (item.scoredDelta !== 0) {
-        var revert = -item.scoredDelta;
-        applyExpDelta(revert);
-        state.stats.points += revert;
-        addPointLog('撤銷打卡（' + dateISO + '）：' + item.title, revert);
-        message = '已取消打卡並回退 ' + revert + ' pt';
-        item.scoredDelta = 0;
-      }
-    } else if (prevStatus === 'todo') {
-      item.status = 'migrated';
-    } else {
-      item.status = 'done';
-      if (canAwardBufferItem(item)) {
-        var gain = state.settings.checkInPoints;
+    if (!existing) {
+      var gain = state.settings.checkInPoints > 0 ? state.settings.checkInPoints : 0;
+      state.habitChecks[habitId][dateISO] = { scoredDelta: gain };
+      if (gain > 0) {
         applyExpDelta(gain);
         state.stats.points += gain;
-        item.scoredDelta = gain;
-        addPointLog('打卡完成（' + dateISO + '）：' + item.title, gain);
-        message = '打卡完成：+' + gain + ' EXP / +' + gain + ' pt';
+        addPointLog('習慣打卡（' + shortDate + '）：' + habit.title, gain);
+        message =
+          habit.title + '（' + shortDate + '）完成：+' + gain + ' EXP / +' + gain + ' pt';
+      }
+    } else {
+      var prevDelta = Number(existing.scoredDelta) || 0;
+      delete state.habitChecks[habitId][dateISO];
+      if (Object.keys(state.habitChecks[habitId]).length === 0) {
+        delete state.habitChecks[habitId];
+      }
+      if (prevDelta !== 0) {
+        var revert = -prevDelta;
+        applyExpDelta(revert);
+        state.stats.points += revert;
+        addPointLog('撤銷打卡（' + shortDate + '）：' + habit.title, revert);
+        message =
+          '已取消 ' + habit.title + '（' + shortDate + '），回退 ' + revert + ' pt';
       }
     }
 
@@ -742,49 +710,30 @@
     return { ok: true, message: message };
   }
 
+  function countTotalHabitChecks() {
+    var total = 0;
+    state.habits.forEach(function (h) {
+      var map = state.habitChecks[h.id];
+      if (map && typeof map === 'object') {
+        total += Object.keys(map).length;
+      }
+    });
+    return total;
+  }
+
+  /* 3B. Pending Completed Tasks & Unified Transfer */
   function deleteBufferItem(dateISO, itemId) {
     var entry = findBufferEntryByDate(dateISO);
     if (!entry) return { ok: false };
-    var target = entry.items.find(function (i) {
-      return i.id === itemId;
-    });
-    var message = '';
-
-    if (target && target.scoredDelta !== 0) {
-      var revert = -target.scoredDelta;
-      applyExpDelta(revert);
-      state.stats.points += revert;
-      addPointLog('移除打卡（' + dateISO + '）：' + target.title, revert);
-      message = '已移除項目並回退 ' + revert + ' pt';
-    }
-
     entry.items = entry.items.filter(function (i) {
       return i.id !== itemId;
     });
-    if (!hasEntryContent(entry)) {
-      state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
-        function (e) {
-          return e.date !== dateISO;
-        }
-      );
-    }
+    cleanupEmptyBufferEntries();
     persistAndNotify();
-    return { ok: true, message: message };
+    return { ok: true };
   }
 
-  function updateBufferNote(dateISO, noteText) {
-    var cleanNote = String(noteText || '').slice(0, 200);
-    var entry = findBufferEntryByDate(dateISO);
-    if (!entry) {
-      if (!cleanNote.trim()) return;
-      entry = ensureBufferEntry(dateISO);
-      if (!entry) return;
-    }
-    entry.note = cleanNote;
-    Storage.save(state);
-  }
-
-  function getPendingBufferEntries(upToTodayOnly) {
+  function getPendingTaskEntries(upToTodayOnly) {
     var today = getTodayISO();
     return state.checkInBuffer.entries
       .filter(function (entry) {
@@ -798,111 +747,152 @@
       });
   }
 
-  function getVisibleBufferEntries() {
-    var cutoff = getCutoffDateISO(state.checkInBuffer.rangeDays);
-    var allEntries = state.checkInBuffer.entries.slice();
-    var olderPendingCount = 0;
-
-    var visible = allEntries.filter(function (entry) {
-      if (entry.date >= cutoff) return true;
-      if (hasEntryContent(entry)) {
-        olderPendingCount += 1;
-      }
-      return true;
-    });
+  function getTransferSummaryCounts() {
+    var habitCheckCount = countTotalHabitChecks();
+    var pendingEntries = getPendingTaskEntries(false);
+    var pendingTaskCount = pendingEntries.reduce(function (sum, entry) {
+      return sum + entry.items.length;
+    }, 0);
+    var pendingNoteCount = pendingEntries.filter(function (entry) {
+      return entry.items.length === 0 && Boolean((entry.note || '').trim());
+    }).length;
 
     return {
-      entries: sortBufferEntriesDesc(visible),
-      olderPendingCount: olderPendingCount,
-      pendingWithContentCount: state.checkInBuffer.entries.filter(hasEntryContent)
-        .length
+      habitCheckCount: habitCheckCount,
+      pendingTaskCount: pendingTaskCount,
+      pendingEntryCount: pendingEntries.length,
+      hasAnythingToTransfer:
+        habitCheckCount > 0 || pendingTaskCount > 0 || pendingNoteCount > 0
     };
   }
 
-  function formatEntriesAsBulletText(entries) {
-    var totalItems = 0;
-    var blocks = entries.map(function (entry) {
-      var lines = [formatISODisplayDate(entry.date)];
-      entry.items.forEach(function (item) {
-        var glyph = STATUS_GLYPH[item.status] || '•';
-        lines.push(glyph + ' ' + item.title);
-        totalItems += 1;
+  function buildCombinedTransferText(upToTodayOnly) {
+    var sections = [];
+    var gridDates = getHabitGridDates();
+    var today = getTodayISO();
+
+    // Section 1: Habit Tracker Grid summary
+    var allCheckDatesMap = {};
+    gridDates.forEach(function (d) {
+      allCheckDatesMap[d] = true;
+    });
+    var habitCheckCount = 0;
+
+    state.habits.forEach(function (h) {
+      var map = state.habitChecks[h.id];
+      if (!map) return;
+      Object.keys(map).forEach(function (d) {
+        if (upToTodayOnly && d > today) return;
+        allCheckDatesMap[d] = true;
+        habitCheckCount += 1;
       });
-      var trimmedNote = (entry.note || '').trim();
-      if (trimmedNote) {
-        lines.push('備註：' + trimmedNote);
-      }
-      return lines.join('\n');
     });
 
-    return {
-      text: blocks.join('\n\n'),
-      dayCount: entries.length,
-      itemCount: totalItems
-    };
-  }
-
-  function buildPendingTransferText() {
-    var pending = getPendingBufferEntries(false);
-    if (pending.length === 0) {
-      return { ok: false, text: '', dayCount: 0, itemCount: 0 };
+    if (habitCheckCount > 0) {
+      var sortedDates = Object.keys(allCheckDatesMap).sort();
+      var habitLines = ['【習慣打卡】'];
+      state.habits.forEach(function (habit) {
+        var map = state.habitChecks[habit.id] || {};
+        var checkedInHabit = 0;
+        var tokens = sortedDates.map(function (d) {
+          var md = d.slice(5).replace('-', '/');
+          var isDone = Boolean(map[d]) && (!upToTodayOnly || d <= today);
+          if (isDone) checkedInHabit += 1;
+          return md + ' ' + (isDone ? '×' : '·');
+        });
+        if (checkedInHabit > 0) {
+          habitLines.push(
+            habit.title + '：' + tokens.join('  ') + '（' + checkedInHabit + ' 次）'
+          );
+        }
+      });
+      if (habitLines.length > 1) {
+        sections.push(habitLines.join('\n'));
+      }
     }
-    var formatted = formatEntriesAsBulletText(pending);
+
+    // Section 2: Pending Completed Tasks
+    var pendingEntries = getPendingTaskEntries(Boolean(upToTodayOnly));
+    var pendingTaskCount = 0;
+    if (pendingEntries.length > 0) {
+      var taskBlocks = ['【待轉移事項】'];
+      pendingEntries.forEach(function (entry) {
+        var lines = [formatISODisplayDate(entry.date)];
+        entry.items.forEach(function (item) {
+          var glyph = STATUS_GLYPH[item.status] || '×';
+          lines.push(glyph + ' ' + item.title);
+          pendingTaskCount += 1;
+        });
+        var trimmedNote = (entry.note || '').trim();
+        if (trimmedNote) {
+          lines.push('備註：' + trimmedNote);
+        }
+        taskBlocks.push(lines.join('\n'));
+      });
+      sections.push(taskBlocks.join('\n\n'));
+    }
+
+    if (sections.length === 0) {
+      return {
+        ok: false,
+        text: '',
+        habitCheckCount: 0,
+        taskCount: 0,
+        dayCount: 0
+      };
+    }
+
     return {
       ok: true,
-      text: formatted.text,
-      dayCount: formatted.dayCount,
-      itemCount: formatted.itemCount
+      text: sections.join('\n\n'),
+      habitCheckCount: habitCheckCount,
+      taskCount: pendingTaskCount,
+      dayCount: pendingEntries.length
     };
   }
 
-  // Strictly clears only buffer entries — NEVER resets earned EXP, Level, or Points!
+  // Strictly clears pending tasks & resets habit grid fills — keeps habits, EXP, Level, and Points!
   function confirmTransferAndClear() {
     var today = getTodayISO();
-    var toTransfer = getPendingBufferEntries(true);
-    var hasEmptyUpToToday = state.checkInBuffer.entries.some(function (e) {
-      return e.date <= today;
-    });
-
-    if (toTransfer.length === 0 && !hasEmptyUpToToday) {
-      return { ok: false, dayCount: 0, itemCount: 0 };
+    var built = buildCombinedTransferText(true);
+    if (!built.ok) {
+      return { ok: false, habitCheckCount: 0, taskCount: 0 };
     }
 
     var ts = formatTimestamp(new Date());
-    var formatted =
-      toTransfer.length > 0
-        ? formatEntriesAsBulletText(toTransfer)
-        : { text: '', dayCount: 0, itemCount: 0 };
 
-    if (formatted.text) {
-      state.checkInBuffer.history.unshift({
-        id: Storage.generateId('th'),
-        transferredAt: ts,
-        dayCount: formatted.dayCount,
-        itemCount: formatted.itemCount,
-        text: formatted.text
-      });
-      if (state.checkInBuffer.history.length > Storage.MAX_HISTORY) {
-        state.checkInBuffer.history = state.checkInBuffer.history.slice(
-          0,
-          Storage.MAX_HISTORY
-        );
-      }
+    state.checkInBuffer.history.unshift({
+      id: Storage.generateId('th'),
+      transferredAt: ts,
+      dayCount: built.dayCount,
+      itemCount: built.habitCheckCount + built.taskCount,
+      text: built.text
+    });
+    if (state.checkInBuffer.history.length > Storage.MAX_HISTORY) {
+      state.checkInBuffer.history = state.checkInBuffer.history.slice(
+        0,
+        Storage.MAX_HISTORY
+      );
     }
 
     state.checkInBuffer.lastTransferredAt = ts;
+
+    // 1. Clear pending tasks up to today
     state.checkInBuffer.entries = state.checkInBuffer.entries.filter(
       function (entry) {
         return entry.date > today;
       }
     );
 
+    // 2. Reset all habit check squares back to blank (preserve state.habits!)
+    state.habitChecks = {};
+
     persistAndNotify();
     return {
       ok: true,
       transferredAt: ts,
-      dayCount: formatted.dayCount,
-      itemCount: formatted.itemCount
+      habitCheckCount: built.habitCheckCount,
+      taskCount: built.taskCount
     };
   }
 
@@ -1045,6 +1035,8 @@
     getTodayISO: getTodayISO,
     formatDisplayDate: formatDisplayDate,
     formatISODisplayDate: formatISODisplayDate,
+    formatShortDateCol: formatShortDateCol,
+    getHabitGridDates: getHabitGridDates,
     getLevelMeta: getLevelMeta,
     getExpProgress: getExpProgress,
     calcPointsFromAmount: calcPointsFromAmount,
@@ -1061,14 +1053,14 @@
     deletePoolTask: deletePoolTask,
     clearCompletedPoolTasks: clearCompletedPoolTasks,
     setBufferRangeDays: setBufferRangeDays,
-    ensureBufferDate: ensureBufferDate,
-    addBufferItem: addBufferItem,
-    pullOpenTasksToTodayBuffer: pullOpenTasksToTodayBuffer,
-    cycleBufferItemStatus: cycleBufferItemStatus,
+    addHabit: addHabit,
+    deleteHabit: deleteHabit,
+    isHabitChecked: isHabitChecked,
+    toggleHabitCell: toggleHabitCell,
     deleteBufferItem: deleteBufferItem,
-    updateBufferNote: updateBufferNote,
-    getVisibleBufferEntries: getVisibleBufferEntries,
-    buildPendingTransferText: buildPendingTransferText,
+    getPendingTaskEntries: getPendingTaskEntries,
+    getTransferSummaryCounts: getTransferSummaryCounts,
+    buildCombinedTransferText: buildCombinedTransferText,
     confirmTransferAndClear: confirmTransferAndClear,
     setPointRate: setPointRate,
     addRewardItem: addRewardItem,

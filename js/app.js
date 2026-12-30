@@ -298,17 +298,10 @@
 
   function initTransferControls() {
     var rangeButtons = document.querySelectorAll('[data-buffer-range]');
-    var addTodayBtn = document.getElementById('buffer-add-today-btn');
-    var pullOpenBtn = document.getElementById('buffer-pull-open-btn');
-    var backfillForm = document.getElementById('buffer-backfill-form');
-    var backfillDateInput = document.getElementById('buffer-backfill-date');
+    var habitForm = document.getElementById('habit-add-form');
+    var habitInput = document.getElementById('habit-title-input');
     var copyBtn = document.getElementById('buffer-copy-btn');
     var transferBtn = document.getElementById('buffer-transfer-clear-btn');
-
-    var now = new Date();
-    var yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    backfillDateInput.value = Storage.getLocalDateISO(yesterday);
-    backfillDateInput.max = Store.getTodayISO();
 
     rangeButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -317,36 +310,13 @@
       });
     });
 
-    addTodayBtn.addEventListener('click', function () {
-      uiState.confirmTransferClear = false;
-      var res = Store.ensureBufferDate(Store.getTodayISO());
-      if (res.ok) {
-        setBufferFeedback('已開啟今日暫存卡片，可補記項目或備註。');
-      }
-    });
-
-    pullOpenBtn.addEventListener('click', function () {
-      uiState.confirmTransferClear = false;
-      var res = Store.pullOpenTasksToTodayBuffer();
-      if (!res.ok && res.message) {
-        setBufferFeedback(res.message);
-      } else if (res.added > 0) {
-        setBufferFeedback('已帶入 ' + res.added + ' 件未完成待辦至今日暫存區。');
-      } else {
-        setBufferFeedback('未完成待辦皆已在今日暫存清單中。');
-      }
-    });
-
-    backfillForm.addEventListener('submit', function (event) {
+    habitForm.addEventListener('submit', function (event) {
       event.preventDefault();
       uiState.confirmTransferClear = false;
-      var res = Store.ensureBufferDate(backfillDateInput.value);
+      var res = Store.addHabit(habitInput.value);
       if (res.ok) {
-        setBufferFeedback(
-          res.existed
-            ? '日期 ' + res.date + ' 已在列表中，可直接補寫紀錄。'
-            : '已新增補填日期 ' + res.date + '。'
-        );
+        habitInput.value = '';
+        habitInput.focus();
       } else if (res.error) {
         setBufferFeedback(res.error);
       }
@@ -354,19 +324,22 @@
 
     copyBtn.addEventListener('click', function () {
       uiState.confirmTransferClear = false;
-      var built = Store.buildPendingTransferText();
+      var built = Store.buildCombinedTransferText(false);
       if (!built.ok) {
-        setBufferFeedback('目前沒有待轉移的紀錄可複製。');
+        setBufferFeedback('目前沒有習慣打卡或待轉移事項可複製。');
         return;
       }
       copyTextOffline(built.text).then(function (ok) {
         if (ok) {
+          var parts = [];
+          if (built.habitCheckCount > 0) {
+            parts.push('習慣打卡 ' + built.habitCheckCount + ' 格');
+          }
+          if (built.taskCount > 0) {
+            parts.push('已完成事項 ' + built.taskCount + ' 件');
+          }
           setBufferFeedback(
-            '已複製 ' +
-              built.dayCount +
-              ' 天待轉移文字（共 ' +
-              built.itemCount +
-              ' 筆項目），可對照手寫至拍紙本。'
+            '已複製待轉移文字（' + parts.join('、') + '），可對照手寫至拍紙本。'
           );
         } else {
           setBufferFeedback('瀏覽器不支援自動複製，請手動選取內容。');
@@ -384,13 +357,7 @@
       var res = Store.confirmTransferAndClear();
       if (res.ok) {
         setBufferFeedback(
-          res.dayCount > 0
-            ? '已將 ' +
-                res.dayCount +
-                ' 天（共 ' +
-                res.itemCount +
-                ' 筆）轉移並清空，已獲得的 EXP、等級與積分均完整保留。'
-            : '已清空暫存列表，可安心關掉螢幕。'
+          '已轉移並清空待辦、重置打卡格（固定習慣與已獲得的等級、EXP、積分均完整保留）。'
         );
       }
     });
@@ -504,6 +471,8 @@
         action !== 'confirm-delete-future' &&
         action !== 'ask-delete-pool' &&
         action !== 'confirm-delete-pool' &&
+        action !== 'ask-delete-habit' &&
+        action !== 'confirm-delete-habit' &&
         action !== 'ask-delete-reward' &&
         action !== 'confirm-delete-reward' &&
         action !== 'ask-delete-category' &&
@@ -558,21 +527,27 @@
           Store.clearCompletedPoolTasks();
           break;
 
-        case 'cycle-buffer-item': {
-          var bufRes = Store.cycleBufferItemStatus(dateISO, id);
-          if (bufRes.ok && bufRes.message) {
-            setBufferFeedback(bufRes.message);
+        case 'toggle-habit-cell': {
+          var hbRes = Store.toggleHabitCell(id, dateISO);
+          if (hbRes.ok && hbRes.message) {
+            setBufferFeedback(hbRes.message);
           }
           break;
         }
 
-        case 'delete-buffer-item': {
-          var delRes = Store.deleteBufferItem(dateISO, id);
-          if (delRes.ok && delRes.message) {
-            setBufferFeedback(delRes.message);
-          }
+        case 'ask-delete-habit':
+          uiState.confirmDeleteId = 'habit:' + id;
+          render();
           break;
-        }
+
+        case 'confirm-delete-habit':
+          uiState.confirmDeleteId = null;
+          Store.deleteHabit(id);
+          break;
+
+        case 'delete-buffer-item':
+          Store.deleteBufferItem(dateISO, id);
+          break;
 
         case 'filter-reward-cat':
           uiState.rewardFilter = target.getAttribute('data-cat') || 'all';
@@ -658,27 +633,6 @@
       }
     });
 
-    document.addEventListener('input', function (event) {
-      var target = event.target;
-      if (!target || !target.getAttribute) return;
-      if (target.getAttribute('data-action') === 'buffer-note') {
-        var dateISO = target.getAttribute('data-date');
-        Store.updateBufferNote(dateISO, target.value);
-      }
-    });
-
-    document.addEventListener(
-      'blur',
-      function (event) {
-        var target = event.target;
-        if (!target || !target.getAttribute) return;
-        if (target.getAttribute('data-action') === 'buffer-note') {
-          render();
-        }
-      },
-      true
-    );
-
     document.addEventListener('keydown', function (event) {
       if (event.key === 'Escape') {
         if (
@@ -722,24 +676,6 @@
         if (result.ok) {
           uiState.editingFutureId = null;
           render();
-        }
-        return;
-      }
-
-      var bufferAddForm = event.target.closest(
-        'form[data-action="add-buffer-item"]'
-      );
-      if (bufferAddForm) {
-        event.preventDefault();
-        var dateISO = bufferAddForm.getAttribute('data-date');
-        var titleInput = bufferAddForm.elements.title;
-        if (!titleInput) return;
-        var addRes = Store.addBufferItem(dateISO, titleInput.value, 'done');
-        if (addRes.ok) {
-          titleInput.value = '';
-          if (addRes.message) {
-            setBufferFeedback(addRes.message);
-          }
         }
       }
     });

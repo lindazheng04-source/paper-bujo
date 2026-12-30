@@ -415,6 +415,9 @@
   }
 
   function renderTransferBuffer(state, ui) {
+    var gridContainer = document.getElementById('habit-grid-container');
+    var habitPtsHint = document.getElementById('habit-pts-hint');
+    var pendingMeta = document.getElementById('pending-tasks-meta');
     var listEl = document.getElementById('buffer-list');
     var summaryEl = document.getElementById('buffer-summary');
     var copyBtn = document.getElementById('buffer-copy-btn');
@@ -426,6 +429,9 @@
     var rangeBtns = document.querySelectorAll('[data-buffer-range]');
 
     if (
+      !gridContainer ||
+      !habitPtsHint ||
+      !pendingMeta ||
       !listEl ||
       !summaryEl ||
       !copyBtn ||
@@ -439,72 +445,160 @@
     }
 
     var buffer = state.checkInBuffer;
-    var today = Store.getTodayISO();
+    var habits = state.habits;
+    var gridDates = Store.getHabitGridDates();
+    var counts = Store.getTransferSummaryCounts();
 
     rangeBtns.forEach(function (btn) {
       var val = Number(btn.getAttribute('data-buffer-range'));
       btn.classList.toggle('is-active', val === buffer.rangeDays);
     });
 
-    var visible = Store.getVisibleBufferEntries();
-    var checkInPtsNote =
+    habitPtsHint.textContent =
       state.settings.checkInPoints > 0
-        ? ' · 打卡 +' + state.settings.checkInPoints + ' pt'
-        : '';
-    summaryEl.textContent =
-      '待轉移 ' + visible.pendingWithContentCount + ' 天' + checkInPtsNote;
+        ? '每格 +' + state.settings.checkInPoints + ' pt'
+        : '打卡不計分';
 
-    if (visible.entries.length === 0) {
-      var lastNote = buffer.lastTransferredAt
-        ? '（上次轉移：' + escapeHtml(buffer.lastTransferredAt) + '）'
-        : '';
+    if (counts.hasAnythingToTransfer) {
+      var metaParts = [];
+      if (counts.habitCheckCount > 0) {
+        metaParts.push('打卡 ' + counts.habitCheckCount + ' 格');
+      }
+      if (counts.pendingTaskCount > 0) {
+        metaParts.push('待辦 ' + counts.pendingTaskCount + ' 件');
+      }
+      summaryEl.textContent =
+        metaParts.length > 0 ? metaParts.join(' · ') : '待轉移';
+    } else {
+      summaryEl.textContent = '尚無待轉移';
+    }
+
+    /* Sub-area 1: Habit Tracker Grid */
+    if (habits.length === 0) {
+      gridContainer.innerHTML =
+        '<div class="empty-note">尚未建立固定習慣，在下方輸入習慣名稱（例如：練字、讀日文、運動）即可建立打卡格子表。</div>';
+    } else {
+      var headerCols = gridDates
+        .map(function (iso) {
+          var col = Store.formatShortDateCol(iso);
+          return (
+            '<th scope="col" class="habit-col-date' +
+            (col.isToday ? ' is-today' : '') +
+            '">' +
+            '<span class="habit-date-md">' +
+            escapeHtml(col.md) +
+            '</span>' +
+            '<span class="habit-date-wd">' +
+            escapeHtml(col.weekday) +
+            '</span>' +
+            '</th>'
+          );
+        })
+        .join('');
+
+      var bodyRows = habits
+        .map(function (habit) {
+          var isConfirming = ui.confirmDeleteId === 'habit:' + habit.id;
+          var delBtn = isConfirming
+            ? '<button type="button" class="btn btn--ghost btn--confirm-delete" data-action="confirm-delete-habit" data-id="' +
+              escapeHtml(habit.id) +
+              '">確認</button>'
+            : '<button type="button" class="btn btn--ghost btn--ghost-danger" data-action="ask-delete-habit" data-id="' +
+              escapeHtml(habit.id) +
+              '" aria-label="刪除習慣 ' +
+              escapeHtml(habit.title) +
+              '">刪</button>';
+
+          var cellsHtml = gridDates
+            .map(function (iso) {
+              var col = Store.formatShortDateCol(iso);
+              var checked = Store.isHabitChecked(habit.id, iso);
+              return (
+                '<td class="habit-cell-td' +
+                (col.isToday ? ' is-today' : '') +
+                '">' +
+                '<button type="button" class="habit-cell-btn' +
+                (checked ? ' is-checked' : '') +
+                '" data-action="toggle-habit-cell" data-id="' +
+                escapeHtml(habit.id) +
+                '" data-date="' +
+                escapeHtml(iso) +
+                '" aria-pressed="' +
+                (checked ? 'true' : 'false') +
+                '" aria-label="' +
+                escapeHtml(
+                  habit.title + ' ' + col.md + (checked ? ' 已完成，點擊取消' : ' 未完成，點擊打卡')
+                ) +
+                '">×</button>' +
+                '</td>'
+              );
+            })
+            .join('');
+
+          return (
+            '<tr>' +
+            '<th scope="row" class="habit-col-name">' +
+            escapeHtml(habit.title) +
+            '</th>' +
+            cellsHtml +
+            '<td class="habit-col-action">' +
+            delBtn +
+            '</td>' +
+            '</tr>'
+          );
+        })
+        .join('');
+
+      gridContainer.innerHTML =
+        '<table class="habit-table" aria-label="習慣打卡格子表">' +
+        '<thead><tr><th scope="col" class="habit-col-name">習慣</th>' +
+        headerCols +
+        '<th scope="col" class="habit-col-action"><span class="sr-only">操作</span></th></tr></thead>' +
+        '<tbody>' +
+        bodyRows +
+        '</tbody></table>';
+    }
+
+    /* Sub-area 2: Pending Completed Tasks */
+    var pendingEntries = Store.getPendingTaskEntries(false).reverse();
+    pendingMeta.textContent = counts.pendingTaskCount + ' 件';
+
+    if (pendingEntries.length === 0) {
+      var lastNote =
+        !counts.hasAnythingToTransfer && buffer.lastTransferredAt
+          ? '（上次轉移：' + escapeHtml(buffer.lastTransferredAt) + '）'
+          : '';
       listEl.innerHTML =
-        '<li class="empty-note empty-note--serene">目前沒有待轉移至紙本的紀錄，可以安心關掉螢幕，去享受紙筆與專注時光。' +
+        '<li class="empty-note' +
+        (!counts.hasAnythingToTransfer ? ' empty-note--serene' : '') +
+        '">本週待辦池中打勾完成的事項會自動列於此處，等待一起抄上拍紙本。' +
         lastNote +
         '</li>';
     } else {
-      listEl.innerHTML = visible.entries
+      listEl.innerHTML = pendingEntries
         .map(function (entry) {
-          var isToday = entry.date === today;
           var itemsHtml = '';
           if (entry.items.length > 0) {
             itemsHtml =
-              '<ul class="buffer-items">' +
+              '<ul class="pending-items">' +
               entry.items
                 .map(function (item) {
                   var meta = STATUS_META[item.status] || STATUS_META.done;
-                  var ptBadge =
-                    item.scoredDelta > 0
-                      ? '<span class="meta-pill meta-pill--gain">+' +
-                        item.scoredDelta +
-                        ' pt</span>'
-                      : '';
                   return (
-                    '<li class="buffer-item-row">' +
-                    '<div class="buffer-item-main">' +
-                    '<button type="button" class="bullet-btn ' +
-                    meta.btnClass +
-                    '" data-action="cycle-buffer-item" data-date="' +
-                    escapeHtml(entry.date) +
-                    '" data-id="' +
-                    escapeHtml(item.id) +
-                    '" title="點擊切換符號（× / • / >）" aria-label="' +
-                    escapeHtml(item.title + '：切換符號') +
-                    '">' +
+                    '<li class="pending-item-row">' +
+                    '<div class="pending-item-main">' +
+                    '<span class="pending-glyph" aria-hidden="true">' +
                     escapeHtml(meta.glyph) +
-                    '</button>' +
-                    '<span class="buffer-item-title ' +
-                    meta.titleClass +
-                    '">' +
+                    '</span>' +
+                    '<span class="pending-item-title">' +
                     escapeHtml(item.title) +
                     '</span>' +
-                    ptBadge +
                     '</div>' +
                     '<button type="button" class="btn btn--ghost" data-action="delete-buffer-item" data-date="' +
                     escapeHtml(entry.date) +
                     '" data-id="' +
                     escapeHtml(item.id) +
-                    '" aria-label="移除項目">移除</button>' +
+                    '" aria-label="從待轉移列表移除">移除</button>' +
                     '</li>'
                   );
                 })
@@ -512,49 +606,35 @@
               '</ul>';
           }
 
+          var legacyNoteHtml = (entry.note || '').trim()
+            ? '<p class="pending-legacy-note">備註：' +
+              escapeHtml(entry.note.trim()) +
+              '</p>'
+            : '';
+
           return (
-            '<li class="buffer-day">' +
-            '<div class="buffer-day-header">' +
-            '<div class="buffer-day-left">' +
-            '<span class="buffer-date-label">' +
+            '<li class="pending-date-group">' +
+            '<div class="pending-date-title">' +
             escapeHtml(Store.formatISODisplayDate(entry.date)) +
-            '</span>' +
-            (isToday ? '<span class="buffer-today-mark">今日</span>' : '') +
-            '</div>' +
-            '<span class="transfer-badge">待轉移</span>' +
             '</div>' +
             itemsHtml +
-            '<form class="buffer-add-form" data-action="add-buffer-item" data-date="' +
-            escapeHtml(entry.date) +
-            '" autocomplete="off">' +
-            '<input class="buffer-inline-input" type="text" name="title" placeholder="補記打卡項目（Enter 完成加入）…" maxlength="140" aria-label="新增 ' +
-            escapeHtml(entry.date) +
-            ' 項目">' +
-            '<button type="submit" class="btn btn--ghost">加入</button>' +
-            '</form>' +
-            '<input class="buffer-note-input" type="text" data-action="buffer-note" data-date="' +
-            escapeHtml(entry.date) +
-            '" value="' +
-            escapeHtml(entry.note || '') +
-            '" placeholder="一句簡短備註…" maxlength="200" aria-label="' +
-            escapeHtml(entry.date) +
-            ' 簡短備註">' +
+            legacyNoteHtml +
             '</li>'
           );
         })
         .join('');
     }
 
-    var hasAnyEntries = buffer.entries.length > 0;
-    copyBtn.disabled = visible.pendingWithContentCount === 0;
-    transferBtn.disabled = !hasAnyEntries;
+    /* Unified Transfer Actions */
+    copyBtn.disabled = !counts.hasAnythingToTransfer;
+    transferBtn.disabled = !counts.hasAnythingToTransfer;
     transferBtn.classList.toggle(
       'btn--confirm-action',
-      Boolean(ui.confirmTransferClear && hasAnyEntries)
+      Boolean(ui.confirmTransferClear && counts.hasAnythingToTransfer)
     );
     transferBtn.textContent =
-      ui.confirmTransferClear && hasAnyEntries
-        ? '再次點擊確認：標記轉移並清空列表'
+      ui.confirmTransferClear && counts.hasAnythingToTransfer
+        ? '再次點擊確認：轉移清空並重置打卡格'
         : '確認已抄至紙上（一鍵轉移並清空）';
 
     feedbackEl.textContent = ui.bufferFeedback || '';
@@ -580,9 +660,7 @@
               '<div class="history-entry">' +
               '<div class="history-entry-meta">' +
               escapeHtml(rec.transferredAt) +
-              ' · ' +
-              rec.dayCount +
-              ' 天 / ' +
+              ' · 共 ' +
               rec.itemCount +
               ' 筆</div>' +
               '<pre class="history-entry-text">' +

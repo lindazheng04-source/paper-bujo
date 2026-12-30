@@ -2,7 +2,7 @@
   'use strict';
 
   var STORAGE_KEY = 'paper_bujo_inbox_v1';
-  var SCHEMA_VERSION = 4;
+  var SCHEMA_VERSION = 5;
   var DEFAULT_TASK_POINTS = 10;
   var DEFAULT_CHECKIN_POINTS = 5;
   var MAX_LOGS = 60;
@@ -103,6 +103,8 @@
       },
       futureLog: [],
       weeklyPool: [],
+      habits: [],
+      habitChecks: {},
       checkInBuffer: createDefaultCheckInBuffer(),
       rewardItems: [],
       pointLogs: []
@@ -236,6 +238,47 @@
     };
   }
 
+  function sanitizeHabit(item) {
+    if (!item || typeof item !== 'object') return null;
+    var title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) return null;
+    return {
+      id: typeof item.id === 'string' && item.id ? item.id : generateId('hb'),
+      title: title.slice(0, 60),
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now()
+    };
+  }
+
+  function sanitizeHabitChecks(rawChecks, validHabitIds) {
+    var clean = {};
+    if (!rawChecks || typeof rawChecks !== 'object') return clean;
+
+    Object.keys(rawChecks).forEach(function (habitId) {
+      if (!validHabitIds[habitId]) return;
+      var dateMap = rawChecks[habitId];
+      if (!dateMap || typeof dateMap !== 'object') return;
+
+      var cleanDates = {};
+      Object.keys(dateMap).forEach(function (rawDate) {
+        var date = normalizeDateInput(rawDate);
+        if (!FULL_DATE_PATTERN.test(date)) return;
+        var val = dateMap[rawDate];
+        if (!val) return;
+        var scoredDelta =
+          typeof val === 'object' && Number.isFinite(Number(val.scoredDelta))
+            ? Math.round(Number(val.scoredDelta))
+            : 0;
+        cleanDates[date] = { scoredDelta: scoredDelta };
+      });
+
+      if (Object.keys(cleanDates).length > 0) {
+        clean[habitId] = cleanDates;
+      }
+    });
+
+    return clean;
+  }
+
   function sanitizeBufferItem(item) {
     if (!item || typeof item !== 'object') return null;
     var title = typeof item.title === 'string' ? item.title.trim() : '';
@@ -292,9 +335,9 @@
       transferredAt:
         typeof record.transferredAt === 'string' ? record.transferredAt : '',
       dayCount:
-        Number.isFinite(Number(record.dayCount)) && Number(record.dayCount) > 0
+        Number.isFinite(Number(record.dayCount)) && Number(record.dayCount) >= 0
           ? Math.floor(Number(record.dayCount))
-          : 1,
+          : 0,
       itemCount:
         Number.isFinite(Number(record.itemCount)) && Number(record.itemCount) >= 0
           ? Math.floor(Number(record.itemCount))
@@ -466,7 +509,6 @@
       var rawPoints = Number(source.stats.points);
       var safePoints = Number.isFinite(rawPoints) ? Math.round(rawPoints) : 0;
 
-      // v4 stats with explicit level
       if (
         source.stats.level !== undefined &&
         Number.isFinite(Number(source.stats.level)) &&
@@ -484,7 +526,6 @@
         };
       }
 
-      // v3 stats without level: convert cumulative exp safely into Lv + remainder
       var legacyExpV3 = Number(source.stats.exp);
       if (!Number.isFinite(legacyExpV3) || legacyExpV3 <= 0) {
         return {
@@ -503,7 +544,6 @@
       };
     }
 
-    // v1/v2 `rpg` fallback
     if (source.rpg && typeof source.rpg === 'object') {
       var oldExp = Number(source.rpg.exp);
       var oldCycles = Number(source.rpg.completedCycles);
@@ -551,6 +591,19 @@
           return sanitizePoolItem(item, base.settings.defaultTaskPoints);
         })
         .filter(Boolean);
+    }
+
+    if (Array.isArray(source.habits)) {
+      var seenHabitIds = {};
+      base.habits = source.habits
+        .map(sanitizeHabit)
+        .filter(Boolean)
+        .filter(function (h) {
+          if (seenHabitIds[h.id]) return false;
+          seenHabitIds[h.id] = true;
+          return true;
+        });
+      base.habitChecks = sanitizeHabitChecks(source.habitChecks, seenHabitIds);
     }
 
     base.checkInBuffer = sanitizeCheckInBuffer(
@@ -669,6 +722,7 @@
           var hasKnownKeys =
             Array.isArray(payload.futureLog) ||
             Array.isArray(payload.weeklyPool) ||
+            Array.isArray(payload.habits) ||
             Array.isArray(payload.rewardItems) ||
             (payload.settings && typeof payload.settings === 'object') ||
             (payload.stats && typeof payload.stats === 'object') ||

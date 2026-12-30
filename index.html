@@ -302,40 +302,55 @@
 
       <!-- Right Page: Unified Transfer Zone & Points Redemption -->
       <div class="spread-column">
-        <!-- 3. Single Unified Paper Transfer Zone -->
+        <!-- 3. Single Unified Paper Transfer Zone (Habit Tracker Grid + Pending Tasks) -->
         <section class="sheet sheet--paper-sync" aria-labelledby="transfer-heading">
           <div class="sheet-header">
             <div class="sheet-title-group">
-              <h2 id="transfer-heading" class="sheet-title">抄到紙上・多日暫存區</h2>
-              <span class="sheet-en">Paper Transfer</span>
+              <h2 id="transfer-heading" class="sheet-title">抄到紙上</h2>
+              <span class="sheet-en">Habit Grid &amp; Paper Transfer</span>
             </div>
-            <span id="buffer-summary" class="sheet-meta">待轉移 0 天</span>
+            <span id="buffer-summary" class="sheet-meta">尚無待轉移</span>
           </div>
-          <p class="sheet-desc">待辦完成時會自動暫存於此，即使隔數日才抄寫也不會跨日消失。抄完後按一次即可轉移並清空列表。</p>
+          <p class="sheet-desc">習慣打卡與待辦完成皆會留存於此，不跨日清除；抄到實體拍紙本後按一次即可清空並重置打卡格。</p>
 
-          <div class="buffer-toolbar">
-            <div class="buffer-toolbar-group">
-              <div class="date-mode-toggle" role="group" aria-label="檢視範圍">
-                <button type="button" class="date-mode-btn is-active" data-buffer-range="3">近 3 天</button>
-                <button type="button" class="date-mode-btn" data-buffer-range="7">近 7 天</button>
+          <!-- Sub-area 1: Habit Tracker Grid -->
+          <div class="transfer-subblock">
+            <div class="subblock-header">
+              <h3 class="subblock-title">習慣打卡格子表</h3>
+              <div class="subblock-controls">
+                <span id="habit-pts-hint" class="subblock-meta"></span>
+                <div class="date-mode-toggle" role="group" aria-label="打卡格子顯示天數">
+                  <button type="button" class="date-mode-btn is-active" data-buffer-range="3">近 3 天</button>
+                  <button type="button" class="date-mode-btn" data-buffer-range="7">近 7 天</button>
+                </div>
               </div>
-              <button type="button" id="buffer-add-today-btn" class="btn btn--ghost">記錄今日</button>
-              <button type="button" id="buffer-pull-open-btn" class="btn btn--ghost">帶入未完成待辦</button>
             </div>
-            <form id="buffer-backfill-form" class="backfill-form" autocomplete="off">
+
+            <div id="habit-grid-container" class="habit-grid-wrap" aria-live="polite"></div>
+
+            <form id="habit-add-form" class="form-row form-row--inline habit-add-form" autocomplete="off">
               <input
-                id="buffer-backfill-date"
+                id="habit-title-input"
                 class="field-input field-input--compact"
-                type="date"
-                aria-label="補填前幾天日期"
+                type="text"
+                placeholder="新增固定習慣（例如：練字、讀日文、運動、整理桌面）…"
+                maxlength="60"
                 required
               >
-              <button type="submit" class="btn btn--outline btn--compact">補填日期</button>
+              <button type="submit" class="btn btn--outline btn--compact">新增習慣</button>
             </form>
           </div>
 
-          <ul id="buffer-list" class="buffer-list" aria-live="polite"></ul>
+          <!-- Sub-area 2: Pending Completed Tasks -->
+          <div class="transfer-subblock">
+            <div class="subblock-header">
+              <h3 class="subblock-title">待轉移事項</h3>
+              <span id="pending-tasks-meta" class="subblock-meta">0 件</span>
+            </div>
+            <ul id="buffer-list" class="pending-task-list" aria-live="polite"></ul>
+          </div>
 
+          <!-- Unified Transfer Action Bar -->
           <div class="buffer-batch-actions">
             <button type="button" id="buffer-copy-btn" class="btn btn--outline">一鍵複製待轉移文字</button>
             <button type="button" id="buffer-transfer-clear-btn" class="btn btn--primary">確認已抄至紙上（一鍵轉移並清空）</button>
