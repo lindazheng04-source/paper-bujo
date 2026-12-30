@@ -728,15 +728,37 @@
             resolve({ ok: false, error: 'JSON 格式不正確。' });
             return;
           }
+          if (
+            typeof parsed.app === 'string' &&
+            parsed.app.trim() &&
+            parsed.app.trim() !== 'paper-bujo'
+          ) {
+            var appLabels = {
+              'ink-ledger': '《墨跡帳》（ink-ledger）',
+              'reading-bookmark': '《斷點書籤》（reading-bookmark）'
+            };
+            var otherApp = appLabels[parsed.app.trim()] || parsed.app.trim();
+            resolve({
+              ok: false,
+              error: '這份備份檔屬於' + otherApp + '，請改至對應工具匯入。'
+            });
+            return;
+          }
           var payload =
             parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+          var hasPaperBujoStats =
+            payload.stats &&
+            typeof payload.stats === 'object' &&
+            (payload.stats.level !== undefined ||
+              payload.stats.points !== undefined ||
+              payload.stats.exp !== undefined);
           var hasKnownKeys =
             Array.isArray(payload.futureLog) ||
             Array.isArray(payload.weeklyPool) ||
             Array.isArray(payload.habits) ||
             Array.isArray(payload.rewardItems) ||
             (payload.settings && typeof payload.settings === 'object') ||
-            (payload.stats && typeof payload.stats === 'object') ||
+            hasPaperBujoStats ||
             (payload.checkInBuffer && typeof payload.checkInBuffer === 'object') ||
             (payload.rpg && typeof payload.rpg === 'object');
 
