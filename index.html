@@ -8,6 +8,17 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="紙上收件匣">
   <title>紙上收件匣 — 離線子彈筆記與積分手帳</title>
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('bujo_theme_mode') || 'auto';
+        var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', dark ? '#1E1D1B' : '#F7F4EF');
+      } catch (e) {}
+    })();
+  </script>
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23F7F4EF' stroke='%23354F44' stroke-width='3'/%3E%3Ccircle cx='20' cy='22' r='3.5' fill='%23354F44'/%3E%3Cline x1='30' y1='22' x2='48' y2='22' stroke='%232B2E2C' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='34' r='3.5' fill='%23354F44'/%3E%3Cline x1='30' y1='34' x2='44' y2='34' stroke='%232B2E2C' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M17 44 L23 50 M23 44 L17 50' stroke='%23354F44' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='30' y1='47' x2='46' y2='47' stroke='%238A8E87' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -25,6 +36,15 @@
         <div class="header-meta">
           <div class="header-meta-top">
             <time id="today-date" class="today-date"></time>
+            <button
+              type="button"
+              id="theme-toggle-btn"
+              class="theme-btn"
+              aria-label="切換顯示主題"
+            >
+              <span class="theme-btn-icon" id="theme-btn-icon" aria-hidden="true"></span>
+              <span class="theme-btn-label" id="theme-btn-label">自動</span>
+            </button>
             <button
               type="button"
               id="settings-toggle-btn"

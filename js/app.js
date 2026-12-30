@@ -711,7 +711,70 @@
     }
   }
 
+  function initThemeControl() {
+    var THEME_KEY = 'bujo_theme_mode';
+    var MODES = ['auto', 'dark', 'light'];
+    var LABELS = { auto: '自動', dark: '黑夜', light: '白天' };
+    var ICONS = {
+      auto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" stroke="none"/></svg>',
+      light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.7 4.7l1.6 1.6M17.7 17.7l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.7 19.3l1.6-1.6M17.7 6.3l1.6-1.6"/></svg>',
+      dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 14.8A8.2 8.2 0 1 1 9.2 3.8a6.5 6.5 0 0 0 11 11z"/></svg>'
+    };
+    var mq = global.matchMedia ? global.matchMedia('(prefers-color-scheme: dark)') : null;
+    var btn = document.getElementById('theme-toggle-btn');
+    var iconEl = document.getElementById('theme-btn-icon');
+    var labelEl = document.getElementById('theme-btn-label');
+
+    function getMode() {
+      try {
+        var saved = global.localStorage.getItem(THEME_KEY);
+        return MODES.indexOf(saved) !== -1 ? saved : 'auto';
+      } catch (e) {
+        return 'auto';
+      }
+    }
+
+    function apply(mode) {
+      var dark = mode === 'dark' || (mode === 'auto' && Boolean(mq && mq.matches));
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', dark ? '#1E1D1B' : '#F7F4EF');
+      if (iconEl) iconEl.innerHTML = ICONS[mode] || ICONS.auto;
+      if (labelEl) labelEl.textContent = LABELS[mode] || LABELS.auto;
+      if (btn) {
+        var label = '顯示主題：' + (LABELS[mode] || LABELS.auto);
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+      }
+    }
+
+    apply(getMode());
+
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var cur = getMode();
+        var next = MODES[(MODES.indexOf(cur) + 1) % MODES.length];
+        try {
+          global.localStorage.setItem(THEME_KEY, next);
+        } catch (e) {}
+        apply(next);
+      });
+    }
+
+    if (mq) {
+      var onChange = function () {
+        if (getMode() === 'auto') apply('auto');
+      };
+      if (mq.addEventListener) {
+        mq.addEventListener('change', onChange);
+      } else if (mq.addListener) {
+        mq.addListener(onChange);
+      }
+    }
+  }
+
   function init() {
+    initThemeControl();
     Store.subscribe(render);
     initSettingsControls();
     initFutureForm();

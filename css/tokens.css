@@ -1,12 +1,20 @@
-:root {
+/* Design Tokens: Warm Paper (Light) & Warm Charcoal (Dark, no #000000) */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
   /* Paper & Ink Palette */
   --bg-paper: #F7F4EF;
-  --bg-sheet: #FCFBF8;
+  --bg-sheet: #FAF8F4;
   --bg-subtle: #EFECE5;
+  --bg-thead: #F3EFE8;
   --bg-moss-soft: #E8EFEA;
+  --bg-today-cell: rgba(232, 239, 234, 0.42);
   --bg-brick-soft: #F4E9E7;
+  --bg-negative-bar: #FAF5F4;
+  --exp-tick: rgba(247, 244, 239, 0.72);
 
-  --ink-primary: #2B2E2C;
+  --ink-primary: #2C2B29;
   --ink-secondary: #5F6561;
   --ink-muted: #8A8E87;
   --ink-faint: #B0B2AA;
@@ -14,6 +22,8 @@
   --accent-moss: #354F44;
   --accent-moss-hover: #293F36;
   --accent-moss-border: #B8C7BE;
+  --accent-confirm: #2A4037;
+  --on-accent: #FAF8F4;
 
   /* Low-saturation brick-red / warm umber for overdue or negative balance */
   --accent-brick: #7D4641;
@@ -39,4 +49,37 @@
   --radius-md: 4px;
 
   --max-width: 1080px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Warm Charcoal Palette (strictly no pure black #000000) */
+  --bg-paper: #1E1D1B;
+  --bg-sheet: #282623;
+  --bg-subtle: #302D29;
+  --bg-thead: #24221F;
+  --bg-moss-soft: #24312C;
+  --bg-today-cell: rgba(107, 144, 128, 0.14);
+  --bg-brick-soft: #312422;
+  --bg-negative-bar: #2E2220;
+  --exp-tick: rgba(30, 29, 27, 0.65);
+
+  --ink-primary: #E6E2DC;
+  --ink-secondary: #B5AFA6;
+  --ink-muted: #8E887E;
+  --ink-faint: #6D6860;
+
+  --accent-moss: #6B9080;
+  --accent-moss-hover: #7EA393;
+  --accent-moss-border: #3E544A;
+  --accent-confirm: #7EA393;
+  --on-accent: #1E1D1B;
+
+  /* Low-saturation brick-red for overdue / negative balance in dark mode */
+  --accent-brick: #C98276;
+  --accent-brick-border: #5A3E39;
+
+  --rule-hairline: #3A3733;
+  --rule-strong: #4E4A44;
 }
