@@ -2,10 +2,12 @@
   'use strict';
 
   var STORAGE_KEY = 'paper_bujo_inbox_v1';
-  var SCHEMA_VERSION = 1;
+  var SCHEMA_VERSION = 2;
   var MAX_EXP = 5;
   var VALID_STATUSES = ['todo', 'done', 'migrated'];
+  var VALID_TRANSFER_STATUSES = ['pending', 'transferred'];
   var DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
+  var FULL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
   function normalizeDateInput(raw) {
     var text = String(raw || '').trim().replace(/[./]/g, '-');
@@ -43,6 +45,14 @@
     return y + '-' + m + '-' + day;
   }
 
+  function createDefaultCheckInBuffer() {
+    return {
+      rangeDays: 3,
+      hideTransferred: false,
+      entries: []
+    };
+  }
+
   function createDefaultState() {
     return {
       version: SCHEMA_VERSION,
@@ -51,8 +61,11 @@
       paperSync: {
         date: '',
         synced: false,
-        syncedAt: ''
+        syncedAt: '',
+        transferStatus: 'pending',
+        transferredAt: ''
       },
+      checkInBuffer: createDefaultCheckInBuffer(),
       rpg: {
         exp: 0,
         maxExp: MAX_EXP,
@@ -110,6 +123,114 @@
     };
   }
 
+  function sanitizeBufferItem(item) {
+    if (!item || typeof item !== 'object') return null;
+    var title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) return null;
+
+    var status = VALID_STATUSES.indexOf(item.status) !== -1 ? item.status : 'done';
+    return {
+      id: typeof item.id === 'string' && item.id ? item.id : generateId('cbi'),
+      sourceTaskId:
+        typeof item.sourceTaskId === 'string' && item.sourceTaskId
+          ? item.sourceTaskId
+          : null,
+      title: title.slice(0, 140),
+      status: status
+    };
+  }
+
+  function sanitizeBufferEntry(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    var date = normalizeDateInput(entry.date);
+    if (!FULL_DATE_PATTERN.test(date)) return null;
+
+    var items = Array.isArray(entry.items)
+      ? entry.items.map(sanitizeBufferItem).filter(Boolean)
+      : [];
+    var note = typeof entry.note === 'string' ? entry.note.slice(0, 200) : '';
+    var transferStatus =
+      VALID_TRANSFER_STATUSES.indexOf(entry.transferStatus) !== -1
+        ? entry.transferStatus
+        : 'pending';
+    var transferredAt =
+      typeof entry.transferredAt === 'string' ? entry.transferredAt : '';
+
+    return {
+      id: typeof entry.id === 'string' && entry.id ? entry.id : generateId('cb'),
+      date: date,
+      items: items,
+      note: note,
+      transferStatus: transferStatus,
+      transferredAt: transferredAt
+    };
+  }
+
+  function sanitizeCheckInBuffer(rawBuffer) {
+    var fallback = createDefaultCheckInBuffer();
+    if (!rawBuffer || typeof rawBuffer !== 'object') {
+      return fallback;
+    }
+
+    var rangeDays = Number(rawBuffer.rangeDays) === 7 ? 7 : 3;
+    var hideTransferred = Boolean(rawBuffer.hideTransferred);
+    var entriesMap = {};
+
+    if (Array.isArray(rawBuffer.entries)) {
+      rawBuffer.entries
+        .map(sanitizeBufferEntry)
+        .filter(Boolean)
+        .forEach(function (entry) {
+          entriesMap[entry.date] = entry;
+        });
+    }
+
+    var entries = Object.keys(entriesMap)
+      .sort()
+      .reverse()
+      .map(function (dateKey) {
+        return entriesMap[dateKey];
+      });
+
+    return {
+      rangeDays: rangeDays,
+      hideTransferred: hideTransferred,
+      entries: entries
+    };
+  }
+
+  function sanitizePaperSync(rawSync) {
+    var fallback = createDefaultState().paperSync;
+    if (!rawSync || typeof rawSync !== 'object') {
+      return fallback;
+    }
+
+    var date = typeof rawSync.date === 'string' ? rawSync.date : '';
+    var syncedAt = typeof rawSync.syncedAt === 'string' ? rawSync.syncedAt : '';
+
+    // Backward compatible with v1 (which only stored `synced: boolean`)
+    var transferStatus;
+    if (VALID_TRANSFER_STATUSES.indexOf(rawSync.transferStatus) !== -1) {
+      transferStatus = rawSync.transferStatus;
+    } else {
+      transferStatus = rawSync.synced ? 'transferred' : 'pending';
+    }
+
+    var transferredAt =
+      typeof rawSync.transferredAt === 'string' ? rawSync.transferredAt : '';
+    if (!transferredAt && transferStatus === 'transferred') {
+      transferredAt = date && syncedAt ? date + ' ' + syncedAt : date || syncedAt;
+    }
+
+    return {
+      date: date,
+      synced: transferStatus === 'transferred',
+      syncedAt: syncedAt,
+      transferStatus: transferStatus,
+      transferredAt: transferredAt
+    };
+  }
+
   function sanitizeState(raw) {
     var base = createDefaultState();
     if (!raw || typeof raw !== 'object') {
@@ -141,13 +262,8 @@
         });
     }
 
-    if (source.paperSync && typeof source.paperSync === 'object') {
-      base.paperSync = {
-        date: typeof source.paperSync.date === 'string' ? source.paperSync.date : '',
-        synced: Boolean(source.paperSync.synced),
-        syncedAt: typeof source.paperSync.syncedAt === 'string' ? source.paperSync.syncedAt : ''
-      };
-    }
+    base.paperSync = sanitizePaperSync(source.paperSync);
+    base.checkInBuffer = sanitizeCheckInBuffer(source.checkInBuffer);
 
     if (source.rpg && typeof source.rpg === 'object') {
       var rawExp = Number(source.rpg.exp);
@@ -236,10 +352,12 @@
             resolve({ ok: false, error: 'JSON 格式不正確。' });
             return;
           }
-          var payload = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+          var payload =
+            parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
           var hasKnownKeys =
             Array.isArray(payload.futureLog) ||
             Array.isArray(payload.weeklyPool) ||
+            (payload.checkInBuffer && typeof payload.checkInBuffer === 'object') ||
             (payload.rpg && typeof payload.rpg === 'object');
 
           if (!hasKnownKeys) {
@@ -264,6 +382,7 @@
   global.PaperBujo = global.PaperBujo || {};
   global.PaperBujo.Storage = {
     STORAGE_KEY: STORAGE_KEY,
+    SCHEMA_VERSION: SCHEMA_VERSION,
     MAX_EXP: MAX_EXP,
     normalizeDateInput: normalizeDateInput,
     getLocalDateISO: getLocalDateISO,

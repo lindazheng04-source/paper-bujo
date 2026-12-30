@@ -230,6 +230,194 @@
     }
   }
 
+  function renderCheckInBuffer(state, ui) {
+    var listEl = document.getElementById('buffer-list');
+    var summaryEl = document.getElementById('buffer-summary');
+    var hiddenNoteEl = document.getElementById('buffer-hidden-note');
+    var hideCheckEl = document.getElementById('buffer-hide-transferred');
+    var copyBtn = document.getElementById('buffer-copy-btn');
+    var markBtn = document.getElementById('buffer-mark-transferred-btn');
+    var feedbackEl = document.getElementById('buffer-feedback');
+    var rangeBtns = document.querySelectorAll('[data-buffer-range]');
+
+    if (
+      !listEl ||
+      !summaryEl ||
+      !hiddenNoteEl ||
+      !hideCheckEl ||
+      !copyBtn ||
+      !markBtn ||
+      !feedbackEl
+    ) {
+      return;
+    }
+
+    var buffer = state.checkInBuffer;
+    rangeBtns.forEach(function (btn) {
+      var val = Number(btn.getAttribute('data-buffer-range'));
+      btn.classList.toggle('is-active', val === buffer.rangeDays);
+    });
+    hideCheckEl.checked = Boolean(buffer.hideTransferred);
+
+    var visible = Store.getVisibleBufferRows();
+    var pendingCount = state.checkInBuffer.entries.filter(function (entry) {
+      var hasContent =
+        entry.items.length > 0 || Boolean((entry.note || '').trim());
+      return hasContent && entry.transferStatus !== 'transferred';
+    }).length;
+
+    summaryEl.textContent = '待轉移 ' + pendingCount + ' 天';
+
+    var deselected = ui.deselectedBufferDates || {};
+    var selectedPendingDates = [];
+
+    if (visible.rows.length === 0) {
+      listEl.innerHTML =
+        '<li class="empty-note">目前所有紀錄皆已轉移並隱藏，可取消勾選「隱藏已轉移項目」查看歷史紀錄。</li>';
+    } else {
+      var hasTodayTasks = Store.getTodayTasks().length > 0;
+      listEl.innerHTML = visible.rows
+        .map(function (row) {
+          var entry = row.entry;
+          var isPendingWithContent = row.hasContent && !row.isTransferred;
+          var isSelected = isPendingWithContent && !deselected[row.date];
+          if (isSelected) {
+            selectedPendingDates.push(row.date);
+          }
+
+          var badgeHtml;
+          if (!row.hasContent) {
+            badgeHtml =
+              '<span class="transfer-badge transfer-badge--empty">尚無紀錄</span>';
+          } else if (row.isTransferred) {
+            badgeHtml =
+              '<span class="transfer-badge transfer-badge--transferred">已轉移</span>';
+          } else {
+            badgeHtml =
+              '<span class="transfer-badge transfer-badge--pending">待轉移</span>';
+          }
+
+          var selectBoxHtml = isPendingWithContent
+            ? '<input type="checkbox" class="buffer-select-check" data-action="toggle-buffer-select" data-date="' +
+              escapeHtml(row.date) +
+              '"' +
+              (isSelected ? ' checked' : '') +
+              ' aria-label="選取 ' +
+              escapeHtml(row.date) +
+              ' 批次轉移">'
+            : '';
+
+          var rightActionHtml = '';
+          if (row.isTransferred) {
+            rightActionHtml =
+              '<button type="button" class="btn btn--ghost" data-action="set-buffer-pending" data-date="' +
+              escapeHtml(row.date) +
+              '">改回待轉移</button>';
+          } else if (row.isToday && hasTodayTasks) {
+            rightActionHtml =
+              '<button type="button" class="btn btn--ghost" data-action="import-today-to-buffer" data-date="' +
+              escapeHtml(row.date) +
+              '">帶入今日核心</button>';
+          }
+
+          var itemsHtml = '';
+          if (entry.items.length > 0) {
+            itemsHtml =
+              '<ul class="buffer-items">' +
+              entry.items
+                .map(function (item) {
+                  var meta = STATUS_META[item.status] || STATUS_META.done;
+                  return (
+                    '<li class="buffer-item-row">' +
+                    '<div class="buffer-item-main">' +
+                    '<button type="button" class="bullet-btn ' +
+                    meta.btnClass +
+                    '" data-action="cycle-buffer-item" data-date="' +
+                    escapeHtml(row.date) +
+                    '" data-id="' +
+                    escapeHtml(item.id) +
+                    '" title="點擊切換符號（× / • / >）" aria-label="' +
+                    escapeHtml(item.title + '：切換狀態') +
+                    '">' +
+                    escapeHtml(meta.glyph) +
+                    '</button>' +
+                    '<span class="buffer-item-title ' +
+                    meta.titleClass +
+                    '">' +
+                    escapeHtml(item.title) +
+                    '</span>' +
+                    '</div>' +
+                    '<button type="button" class="btn btn--ghost" data-action="delete-buffer-item" data-date="' +
+                    escapeHtml(row.date) +
+                    '" data-id="' +
+                    escapeHtml(item.id) +
+                    '" aria-label="移除項目">移除</button>' +
+                    '</li>'
+                  );
+                })
+                .join('') +
+              '</ul>';
+          }
+
+          return (
+            '<li class="buffer-day' +
+            (row.isTransferred ? ' is-transferred' : '') +
+            '">' +
+            '<div class="buffer-day-header">' +
+            '<div class="buffer-day-left">' +
+            selectBoxHtml +
+            '<span class="buffer-date-label">' +
+            escapeHtml(Store.formatISODisplayDate(row.date)) +
+            '</span>' +
+            (row.isToday
+              ? '<span class="buffer-today-mark">今日</span>'
+              : '') +
+            '</div>' +
+            '<div class="buffer-day-right">' +
+            rightActionHtml +
+            badgeHtml +
+            '</div>' +
+            '</div>' +
+            itemsHtml +
+            '<form class="buffer-add-form" data-action="add-buffer-item" data-date="' +
+            escapeHtml(row.date) +
+            '" autocomplete="off">' +
+            '<input class="buffer-inline-input" type="text" name="title" placeholder="補記已完成核心項目或待辦（Enter 加入）…" maxlength="140" aria-label="新增 ' +
+            escapeHtml(row.date) +
+            ' 打卡項目">' +
+            '<button type="submit" class="btn btn--ghost">加入</button>' +
+            '</form>' +
+            '<input class="buffer-note-input" type="text" data-action="buffer-note" data-date="' +
+            escapeHtml(row.date) +
+            '" value="' +
+            escapeHtml(entry.note || '') +
+            '" placeholder="一句簡短備註…" maxlength="200" aria-label="' +
+            escapeHtml(row.date) +
+            ' 簡短備註">' +
+            '</li>'
+          );
+        })
+        .join('');
+    }
+
+    if (visible.hiddenTransferredCount > 0) {
+      hiddenNoteEl.textContent =
+        '已隱藏 ' + visible.hiddenTransferredCount + ' 天已轉移紀錄。';
+      hiddenNoteEl.hidden = false;
+    } else {
+      hiddenNoteEl.textContent = '';
+      hiddenNoteEl.hidden = true;
+    }
+
+    copyBtn.disabled = pendingCount === 0;
+    markBtn.disabled = selectedPendingDates.length === 0;
+    markBtn.textContent =
+      selectedPendingDates.length > 0
+        ? '標記所選為已轉移至紙本（' + selectedPendingDates.length + '）'
+        : '標記所選為已轉移至紙本';
+    feedbackEl.textContent = ui.bufferFeedback || '';
+  }
+
   function renderPaperSync(state) {
     var listEl = document.getElementById('paper-sync-list');
     var countEl = document.getElementById('sync-count');
@@ -237,12 +425,14 @@
     if (!listEl || !countEl || !controlsEl) return;
 
     var todayTasks = Store.getTodayTasks();
-    var synced = Store.isSyncedToday();
-    countEl.textContent = todayTasks.length + ' 件';
+    var transferred = Store.isPaperTransferred();
+    var statusLabel =
+      todayTasks.length === 0 ? '' : transferred ? ' · 已轉移' : ' · 待轉移';
+    countEl.textContent = todayTasks.length + ' 件' + statusLabel;
 
     if (todayTasks.length === 0) {
       listEl.innerHTML =
-        '<li class="empty-note">從「本週待辦池」挑選 3～5 件今日核心任務，便會在此以子彈筆記格式呈現。</li>';
+        '<li class="empty-note">從「本週待辦池」挑選 3～5 件核心任務，便會在此以子彈筆記格式呈現。</li>';
       controlsEl.innerHTML =
         '<button type="button" class="btn btn--primary btn--full" disabled>已抄到紙上，準備關螢幕</button>';
       return;
@@ -267,10 +457,10 @@
       })
       .join('');
 
-    if (synced) {
-      var timeNote = state.paperSync.syncedAt
-        ? '已於 ' + escapeHtml(state.paperSync.syncedAt) + ' 確認抄錄'
-        : '今日已確認抄錄';
+    if (transferred) {
+      var timeNote = state.paperSync.transferredAt
+        ? '已於 ' + escapeHtml(state.paperSync.transferredAt) + ' 標記已轉移'
+        : '已標記為已轉移至紙本';
       controlsEl.innerHTML =
         '<div class="sync-confirmation" role="status">' +
         '<div>今日任務已抄錄完成，可以安心關掉螢幕，去享受紙筆與專注時光。</div>' +
@@ -278,7 +468,7 @@
         '<span>' +
         timeNote +
         '</span>' +
-        '<button type="button" class="btn btn--ghost" data-action="reset-paper-sync">取消標記</button>' +
+        '<button type="button" class="btn btn--ghost" data-action="reset-paper-sync">改回待轉移</button>' +
         '</div>' +
         '</div>';
     } else {
@@ -401,6 +591,7 @@
     renderHeaderDate();
     renderFutureLog(state, ui);
     renderWeeklyPool(state, ui);
+    renderCheckInBuffer(state, ui);
     renderPaperSync(state);
     renderRpg(state, ui);
     renderBackupStatus(ui);

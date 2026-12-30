@@ -114,9 +114,53 @@
         </section>
       </div>
 
-      <!-- Right Page: Daily Paper-Sync & Lightweight RPG -->
+      <!-- Right Page: Check-in Buffer, Paper-Sync & Lightweight RPG -->
       <div class="spread-column">
-        <!-- 3. Daily Paper-Sync -->
+        <!-- 3. Multi-day Check-in Buffer -->
+        <section class="sheet" aria-labelledby="buffer-heading">
+          <div class="sheet-header">
+            <div class="sheet-title-group">
+              <h2 id="buffer-heading" class="sheet-title">多日打卡暫存區</h2>
+              <span class="sheet-en">Check-in Buffer</span>
+            </div>
+            <span id="buffer-summary" class="sheet-meta">待轉移 0 天</span>
+          </div>
+          <p class="sheet-desc">即使隔了數日才謄寫至實體拍紙本，期間的勾選與備註也會保留為「待轉移」，不會自動歸零。</p>
+
+          <div class="buffer-toolbar">
+            <div class="buffer-toolbar-group">
+              <div class="date-mode-toggle" role="group" aria-label="顯示天數切換">
+                <button type="button" class="date-mode-btn is-active" data-buffer-range="3">近 3 天</button>
+                <button type="button" class="date-mode-btn" data-buffer-range="7">近 7 天</button>
+              </div>
+              <form id="buffer-backfill-form" class="backfill-form" autocomplete="off">
+                <input
+                  id="buffer-backfill-date"
+                  class="field-input field-input--compact"
+                  type="date"
+                  aria-label="補填前幾天日期"
+                  required
+                >
+                <button type="submit" class="btn btn--outline btn--compact">補填日期</button>
+              </form>
+            </div>
+            <label class="toggle-check">
+              <input type="checkbox" id="buffer-hide-transferred">
+              <span>隱藏已轉移項目</span>
+            </label>
+          </div>
+
+          <ul id="buffer-list" class="buffer-list" aria-live="polite"></ul>
+          <p id="buffer-hidden-note" class="buffer-hidden-note" hidden></p>
+
+          <div class="buffer-batch-actions">
+            <button type="button" id="buffer-copy-btn" class="btn btn--outline">一鍵複製待轉移文字</button>
+            <button type="button" id="buffer-mark-transferred-btn" class="btn btn--primary">標記所選為已轉移至紙本</button>
+          </div>
+          <p id="buffer-feedback" class="inline-hint buffer-feedback" aria-live="polite"></p>
+        </section>
+
+        <!-- 4. Daily Paper-Sync -->
         <section class="sheet sheet--paper-sync" aria-labelledby="sync-heading">
           <div class="sheet-header">
             <div class="sheet-title-group">
@@ -125,7 +169,7 @@
             </div>
             <span id="sync-count" class="sheet-meta">0 件</span>
           </div>
-          <p class="sheet-desc">照著這份精簡清單抄到拍紙本上，完成後即可安心離開螢幕。</p>
+          <p class="sheet-desc">照著這份精簡清單抄到拍紙本上，狀態將保持不跨日清除，待下次手動更新。</p>
 
           <div class="paper-card">
             <div class="paper-card-header">
@@ -138,7 +182,7 @@
           <div id="sync-controls" class="sync-actions"></div>
         </section>
 
-        <!-- 4. Lightweight RPG Daily Quests & EXP -->
+        <!-- 5. Lightweight RPG Daily Quests & EXP -->
         <section class="sheet" aria-labelledby="rpg-heading">
           <div class="sheet-header">
             <div class="sheet-title-group">

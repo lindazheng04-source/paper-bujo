@@ -9,10 +9,11 @@
 - `manifest.json`：支援手機瀏覽器「加入主畫面」
 - `css/tokens.css`：米白紙張色盤（`#F7F4EF`）、系統字體與留白變數
 - `css/style.css`：雙欄手帳排版與響應式樣式
-- `js/storage.js`：`localStorage` 讀寫、資料驗證、JSON 匯出與匯入
-- `js/store.js`：未來誌排序、本週待辦池、抄到紙上確認與 EXP 經驗值邏輯
-- `js/render.js`：四個核心區塊的純 UI 渲染
-- `js/app.js`：表單與事件控制層
+- `js/storage.js`：`localStorage` 讀寫、向下相容資料驗證、JSON 匯出與匯入
+- `js/store.js`：未來誌排序、本週待辦池、多日打卡暫存區與批次轉移、抄到紙上與 EXP 經驗值邏輯
+- `js/render.js`：各核心區塊的純 UI 渲染
+- `js/app.js`：表單、一鍵複製與事件控制層
+- `sw.js`：離線快取 Service Worker（目前快取版本：`paper-bujo-v2`）
 
 ## 使用方式
 
