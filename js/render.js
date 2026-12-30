@@ -484,9 +484,11 @@
           return (
             '<th scope="col" class="habit-col-date' +
             (col.isToday ? ' is-today' : '') +
+            '" title="' +
+            escapeHtml(col.md + ' 週' + col.weekday) +
             '">' +
-            '<span class="habit-date-md">' +
-            escapeHtml(col.md) +
+            '<span class="habit-date-day">' +
+            escapeHtml(col.day) +
             '</span>' +
             '<span class="habit-date-wd">' +
             escapeHtml(col.weekday) +
@@ -499,15 +501,18 @@
       var bodyRows = habits
         .map(function (habit) {
           var isConfirming = ui.confirmDeleteId === 'habit:' + habit.id;
+          var isManageOpen = ui.activeHabitManageId === habit.id || isConfirming;
           var delBtn = isConfirming
-            ? '<button type="button" class="btn btn--ghost btn--confirm-delete" data-action="confirm-delete-habit" data-id="' +
+            ? '<button type="button" class="habit-inline-del btn--confirm-delete" data-action="confirm-delete-habit" data-id="' +
               escapeHtml(habit.id) +
-              '">確認</button>'
-            : '<button type="button" class="btn btn--ghost btn--ghost-danger" data-action="ask-delete-habit" data-id="' +
-              escapeHtml(habit.id) +
-              '" aria-label="刪除習慣 ' +
+              '" aria-label="確認刪除習慣 ' +
               escapeHtml(habit.title) +
-              '">刪</button>';
+              '">刪?</button>'
+            : '<button type="button" class="habit-inline-del" data-action="ask-delete-habit" data-id="' +
+              escapeHtml(habit.id) +
+              '" title="刪除習慣" aria-label="刪除習慣 ' +
+              escapeHtml(habit.title) +
+              '">×</button>';
 
           var cellsHtml = gridDates
             .map(function (iso) {
@@ -536,14 +541,20 @@
             .join('');
 
           return (
-            '<tr>' +
+            '<tr class="habit-row' +
+            (isManageOpen ? ' is-manage-open' : '') +
+            '">' +
             '<th scope="row" class="habit-col-name">' +
+            '<div class="habit-name-wrap">' +
+            '<button type="button" class="habit-name-btn" data-action="toggle-habit-manage" data-id="' +
+            escapeHtml(habit.id) +
+            '" title="點擊可顯示刪除按鈕">' +
             escapeHtml(habit.title) +
+            '</button>' +
+            delBtn +
+            '</div>' +
             '</th>' +
             cellsHtml +
-            '<td class="habit-col-action">' +
-            delBtn +
-            '</td>' +
             '</tr>'
           );
         })
@@ -553,7 +564,7 @@
         '<table class="habit-table" aria-label="習慣打卡格子表">' +
         '<thead><tr><th scope="col" class="habit-col-name">習慣</th>' +
         headerCols +
-        '<th scope="col" class="habit-col-action"><span class="sr-only">操作</span></th></tr></thead>' +
+        '</tr></thead>' +
         '<tbody>' +
         bodyRows +
         '</tbody></table>';

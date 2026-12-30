@@ -22,4 +22,4 @@
 - `js/store.js`：未來誌、死線加減分、單一轉移清空、積分換算與收支記帳邏輯
 - `js/render.js`：純 UI 渲染層
 - `js/app.js`：表單、一鍵複製與事件控制層
-- `sw.js`：離線快取 Service Worker（目前快取版本：`paper-bujo-v5`）
+- `sw.js`：離線快取 Service Worker（目前快取版本：`paper-bujo-v6`）

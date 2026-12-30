@@ -88,9 +88,11 @@
   function formatShortDateCol(iso) {
     var d = parseISODateLocal(iso);
     var m = String(d.getMonth() + 1).padStart(2, '0');
-    var day = String(d.getDate()).padStart(2, '0');
+    var dayNum = String(d.getDate());
+    var dayPad = dayNum.padStart(2, '0');
     return {
-      md: m + '/' + day,
+      day: dayNum,
+      md: m + '/' + dayPad,
       weekday: WEEKDAYS_SHORT[d.getDay()],
       isToday: iso === getTodayISO()
     };

@@ -10,6 +10,7 @@
     settingsFeedback: '',
     settingsFeedbackIsWarn: false,
     editingFutureId: null,
+    activeHabitManageId: null,
     confirmDeleteId: null,
     confirmTransferClear: false,
     poolPointsTouched: false,
@@ -455,8 +456,9 @@
 
       var target = event.target.closest('[data-action]');
       if (!target) {
-        if (uiState.confirmDeleteId) {
+        if (uiState.confirmDeleteId || uiState.activeHabitManageId) {
           uiState.confirmDeleteId = null;
+          uiState.activeHabitManageId = null;
           render();
         }
         return;
@@ -465,6 +467,14 @@
       var action = target.getAttribute('data-action');
       var id = target.getAttribute('data-id');
       var dateISO = target.getAttribute('data-date');
+
+      if (
+        action !== 'toggle-habit-manage' &&
+        action !== 'ask-delete-habit' &&
+        action !== 'confirm-delete-habit'
+      ) {
+        uiState.activeHabitManageId = null;
+      }
 
       if (
         action !== 'ask-delete-future' &&
@@ -527,6 +537,12 @@
           Store.clearCompletedPoolTasks();
           break;
 
+        case 'toggle-habit-manage':
+          uiState.activeHabitManageId =
+            uiState.activeHabitManageId === id ? null : id;
+          render();
+          break;
+
         case 'toggle-habit-cell': {
           var hbRes = Store.toggleHabitCell(id, dateISO);
           if (hbRes.ok && hbRes.message) {
@@ -536,11 +552,13 @@
         }
 
         case 'ask-delete-habit':
+          uiState.activeHabitManageId = id;
           uiState.confirmDeleteId = 'habit:' + id;
           render();
           break;
 
         case 'confirm-delete-habit':
+          uiState.activeHabitManageId = null;
           uiState.confirmDeleteId = null;
           Store.deleteHabit(id);
           break;
@@ -637,11 +655,13 @@
       if (event.key === 'Escape') {
         if (
           uiState.editingFutureId ||
+          uiState.activeHabitManageId ||
           uiState.confirmDeleteId ||
           uiState.confirmTransferClear ||
           uiState.settingsOpen
         ) {
           uiState.editingFutureId = null;
+          uiState.activeHabitManageId = null;
           uiState.confirmDeleteId = null;
           uiState.confirmTransferClear = false;
           uiState.settingsOpen = false;

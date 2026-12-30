@@ -401,6 +401,8 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Section Sheets */
@@ -409,6 +411,8 @@ select:focus-visible {
   border: 1px solid var(--rule-hairline);
   border-radius: var(--radius-md);
   padding: var(--space-md) var(--space-md) calc(var(--space-md) + 0.15rem);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sheet--paper-sync {
@@ -872,6 +876,8 @@ select:focus-visible {
   padding-bottom: var(--space-md);
   margin-bottom: var(--space-md);
   border-bottom: 1px dashed var(--rule-hairline);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .transfer-subblock:last-of-type {
@@ -913,6 +919,7 @@ select:focus-visible {
 
 .habit-grid-wrap {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   margin-bottom: 0.65rem;
@@ -920,6 +927,8 @@ select:focus-visible {
 
 .habit-table {
   width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   background-color: var(--bg-paper);
   border: 1px solid var(--rule-hairline);
@@ -928,38 +937,87 @@ select:focus-visible {
 
 .habit-table th,
 .habit-table td {
-  padding: 0.45rem 0.35rem;
+  padding: 0.38rem 3px;
   border-bottom: 1px solid var(--rule-hairline);
   vertical-align: middle;
 }
 
-.habit-table tbody tr:last-child td {
+.habit-table tbody tr:last-child td,
+.habit-table tbody tr:last-child th {
   border-bottom: none;
 }
 
 .habit-col-name {
   text-align: left;
-  padding-left: 0.65rem !important;
-  min-width: 5.5rem;
-  font-size: 0.88rem;
+  padding-left: 0.55rem !important;
+  padding-right: 0.35rem !important;
+  width: auto;
+  min-width: 4.5rem;
+  font-size: 0.85rem;
   font-weight: 500;
   color: var(--ink-primary);
+}
+
+.habit-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.habit-name-btn {
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  line-height: 1.35;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  padding: 0.1rem 0;
+}
+
+.habit-name-btn:hover {
+  color: var(--accent-moss);
+}
+
+.habit-inline-del {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1;
+  padding: 0.18rem 0.32rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.habit-row:hover .habit-inline-del,
+.habit-row:focus-within .habit-inline-del,
+.habit-row.is-manage-open .habit-inline-del,
+.habit-inline-del.btn--confirm-delete {
+  opacity: 1;
+}
+
+.habit-inline-del:hover {
+  color: var(--accent-brick);
+  background-color: var(--bg-brick-soft);
 }
 
 .habit-table thead th {
   font-weight: 500;
   color: var(--ink-secondary);
   background-color: #F3EFE8;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
 }
 
 .habit-col-date {
   text-align: center;
-  width: 2.85rem;
-  min-width: 2.6rem;
+  width: 28px;
   font-family: var(--font-mono);
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .habit-col-date.is-today {
@@ -967,14 +1025,15 @@ select:focus-visible {
   background-color: var(--bg-moss-soft);
 }
 
-.habit-date-md {
+.habit-date-day {
   display: block;
-  font-size: 0.72rem;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .habit-date-wd {
   display: block;
-  font-size: 0.68rem;
+  font-size: 10px;
   color: var(--ink-muted);
 }
 
@@ -982,14 +1041,9 @@ select:focus-visible {
   color: var(--accent-moss);
 }
 
-.habit-col-action {
-  width: 2.6rem;
-  text-align: right;
-  padding-right: 0.45rem !important;
-}
-
 .habit-cell-td {
   text-align: center;
+  width: 28px;
 }
 
 .habit-cell-td.is-today {
@@ -1000,14 +1054,14 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 22px;
+  height: 22px;
   border-radius: 3px;
   border: 1.5px solid var(--rule-strong);
   background-color: var(--bg-sheet);
   color: transparent;
   font-family: var(--font-mono);
-  font-size: 0.96rem;
+  font-size: 0.82rem;
   font-weight: 600;
   line-height: 1;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
@@ -1445,14 +1499,37 @@ select:focus-visible {
     grid-column: 2;
   }
 
-  .habit-cell-btn {
-    width: 1.8rem;
-    height: 1.8rem;
-    font-size: 0.88rem;
+  .habit-table th,
+  .habit-table td {
+    padding: 0.34rem 2px;
   }
 
-  .habit-col-date {
-    width: 2.3rem;
-    min-width: 2.2rem;
+  .habit-col-name {
+    padding-left: 0.45rem !important;
+    padding-right: 0.25rem !important;
+    font-size: 0.82rem;
+  }
+
+  .habit-name-btn {
+    font-size: 0.82rem;
+  }
+
+  .habit-col-date,
+  .habit-cell-td {
+    width: 24px;
+  }
+
+  .habit-date-day {
+    font-size: 10.5px;
+  }
+
+  .habit-date-wd {
+    font-size: 9.5px;
+  }
+
+  .habit-cell-btn {
+    width: 20px;
+    height: 20px;
+    font-size: 0.76rem;
   }
 }
